@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Annotated
 
 from fastapi import APIRouter, Query, Request, status
 
@@ -69,8 +70,14 @@ def list_security_events(
     agent_id: str | None = None,
     event_type: str | None = None,
     severity: str | None = Query(default=None, pattern="^(INFO|WARNING|CRITICAL)$"),
-    occurred_from: datetime | None = None,
-    occurred_to: datetime | None = None,
+    occurred_from: Annotated[
+        datetime | None,
+        Query(description="Inclusive lower bound. Timestamps without a timezone use UTC."),
+    ] = None,
+    occurred_to: Annotated[
+        datetime | None,
+        Query(description="Inclusive upper bound. Timestamps without a timezone use UTC."),
+    ] = None,
 ) -> SecurityEventPage:
     authorize(request, Permission.VIEW_SESSION, session_id=session_id)
     events, total = service.list_security_events(

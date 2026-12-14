@@ -63,6 +63,11 @@ export const PolicySummaryCard: React.FC<PolicySummaryCardProps> = ({
 
   const isDeployed = Boolean(policy);
   const isDeploying = status === 'DEPLOYING';
+  const network = policy?.rules?.network;
+  const hasNetworkBlocks = Boolean(
+    policy?.network_lockdown || network?.blocked_domains?.length ||
+    network?.blocked_ips?.length || network?.blocked_cidrs?.length,
+  );
 
   return (
     <div className="bg-surface border border-border rounded-sm shadow-2xs overflow-hidden flex flex-col">
@@ -111,13 +116,13 @@ export const PolicySummaryCard: React.FC<PolicySummaryCardProps> = ({
               <span
                 className={cn(
                   'inline-flex items-center gap-1 px-2 py-0.5 rounded-xs text-[11px] font-semibold border transition-colors',
-                  policy.network_lockdown
+                  hasNetworkBlocks
                     ? 'bg-success-soft border-success/30 text-success-dark'
                     : 'bg-warning-soft border-warning/30 text-warning-dark'
                 )}
-                title={policy.network_lockdown ? 'Đang chặn danh mục AI, mạng xã hội, VPN' : 'Cảnh báo: Danh mục web cấm chưa bị chặn'}
+                title={hasNetworkBlocks ? 'Chính sách có quy tắc chặn mạng' : 'Chưa cấu hình quy tắc chặn mạng'}
               >
-                {policy.network_lockdown ? (
+                {hasNetworkBlocks ? (
                   <Check className="w-3 h-3 text-success stroke-[2.5]" />
                 ) : (
                   <AlertTriangle className="w-3 h-3 text-warning stroke-[2]" />

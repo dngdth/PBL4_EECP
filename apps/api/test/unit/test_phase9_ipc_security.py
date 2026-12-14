@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -55,8 +56,8 @@ def _request(
     deadline: datetime = NOW + timedelta(minutes=5),
     sign_command: bool = True,
     sign_policy: bool = True,
+    policy_hash: str | None = None,
 ) -> ServiceRequest:
-    policy_hash = None
     if operation == CommandType.APPLY_POLICY:
         rules = PolicyRules()
         policy_hash = compute_policy_hash("LOCKDOWN", 1, rules)
@@ -216,6 +217,106 @@ def test_privileged_replay_survives_service_restart(tmp_path: Path) -> None:
     ).handle(request)
     assert replay.status == AckStatus.SUCCEEDED
     assert restarted_executor.requests == []
+
+
+def test_fresh_signed_restore_acknowledges_baseline_after_deadline(tmp_path: Path) -> None:
+    journal = tmp_path / "command-replay.json"
+    executor = RecordingExecutor()
+    authorized_hash = "b" * 64
+    original = _request(policy_hash=authorized_hash)
+    assert _service(executor, journal).handle(original).status == AckStatus.SUCCEEDED
+    assert len(executor.requests) == 1
+
+    retry_at = NOW + timedelta(minutes=6)
+    retry = _request(
+        command_id="CMD-RETRY",
+        policy_hash=authorized_hash,
+        issued_at=retry_at,
+        deadline=retry_at + timedelta(minutes=5),
+    )
+    restarted_executor = RecordingExecutor()
+    restarted = _service(
+        restarted_executor, journal, clock=lambda: retry_at,
+        active_policy_hash=None, active_session_id=None,
+    )
+    assert restarted.handle(original).error_code == ErrorCode.COMMAND_EXPIRED
+    rejected = (
+        retry.model_copy(update={"authorization": None}),
+        _request(
+            command_id="CMD-OTHER-SESSION", session_id="SES-B", policy_hash=authorized_hash,
+            issued_at=retry_at, deadline=retry.deadline,
+        ),
+        _request(
+            command_id="CMD-OTHER-HASH", policy_hash="a" * 64,
+            issued_at=retry_at, deadline=retry.deadline,
+        ),
+    )
+    for invalid in rejected:
+        assert restarted.handle(invalid).status == AckStatus.REJECTED
+    result = restarted.handle(retry)
+    assert result.status == AckStatus.SUCCEEDED
+    assert result.command_id == retry.command_id
+    assert restarted_executor.requests == []
+
+
+def test_hashless_fresh_restore_is_idempotent_with_in_process_service() -> None:
+    executor = RecordingExecutor()
+    service = _service(executor)
+    assert service.handle(_request()).status == AckStatus.SUCCEEDED
+    assert service.handle(_request(command_id="CMD-RETRY")).status == AckStatus.SUCCEEDED
+    assert len(executor.requests) == 1
+
+
+def test_restore_receipt_is_invalidated_before_subsequent_apply(tmp_path: Path) -> None:
+    journal = tmp_path / "command-replay.json"
+    original = _request()
+    assert _service(RecordingExecutor(), journal).handle(original).status == AckStatus.SUCCEEDED
+
+    class InterruptedExecutor:
+        def execute(self, request):
+            assert request.operation == CommandType.APPLY_POLICY
+            assert "last_restoration" not in json.loads(journal.read_text(encoding="utf-8"))
+            raise OSError("interrupted apply")
+
+    service = _service(
+        InterruptedExecutor(), journal, active_policy_hash=None, active_session_id=None,
+    )
+    apply_command = _request(CommandType.APPLY_POLICY, command_id="CMD-APPLY", session_id="SES-B")
+    with pytest.raises(OSError, match="interrupted apply"):
+        service.handle(apply_command)
+
+    executor = RecordingExecutor()
+    restarted = _service(executor, journal, active_policy_hash=None, active_session_id=None)
+    assert restarted.handle(original).error_code == ErrorCode.SESSION_MISMATCH
+    retry = restarted.handle(_request(command_id="CMD-RETRY"))
+    assert retry.error_code == ErrorCode.SESSION_MISMATCH
+    assert executor.requests == []
+
+
+def test_restore_receipt_cannot_override_another_active_session(tmp_path: Path) -> None:
+    journal = tmp_path / "command-replay.json"
+    original = _request()
+    assert _service(RecordingExecutor(), journal).handle(original).status == AckStatus.SUCCEEDED
+
+    executor = RecordingExecutor()
+    service = _service(executor, journal, active_policy_hash="b" * 64, active_session_id="SES-B")
+    assert service.handle(original).error_code == ErrorCode.SESSION_MISMATCH
+    assert service.handle(_request(command_id="CMD-RETRY")).error_code == ErrorCode.SESSION_MISMATCH
+    assert executor.requests == []
+
+
+def test_tampered_restore_receipt_does_not_attest_baseline(tmp_path: Path) -> None:
+    journal = tmp_path / "command-replay.json"
+    assert _service(RecordingExecutor(), journal).handle(_request()).status == AckStatus.SUCCEEDED
+    saved = json.loads(journal.read_text(encoding="utf-8"))
+    saved["last_restoration"]["session_id"] = "SES-B"
+    journal.write_text(json.dumps(saved), encoding="utf-8")
+
+    executor = RecordingExecutor()
+    service = _service(executor, journal, active_policy_hash=None, active_session_id=None)
+    result = service.handle(_request(command_id="CMD-RETRY", session_id="SES-B"))
+    assert result.error_code == ErrorCode.SESSION_MISMATCH
+    assert executor.requests == []
 
 
 def test_duplicate_and_changed_content_do_not_reexecute(tmp_path: Path) -> None:

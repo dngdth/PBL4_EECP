@@ -61,6 +61,7 @@ def build_service_runtime() -> AgentServiceRuntime:
         windows_factory = partial(
             WindowsPolicyEnforcer,
             firewall=WindowsFirewallEnforcer(protected_endpoints),
+            browser_baseline_path=SERVICE_DATA_ROOT / "browser-baseline.json",
             domain_resolver=WindowsDomainResolver(
                 observe_cache=True,
                 observe_interval_seconds=max(

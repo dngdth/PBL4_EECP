@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from pathlib import Path
 
 from app.domain.value_objects.enums import Severity
@@ -84,7 +83,7 @@ def test_forbidden_process_detected_creates_incident_with_process_name_evidence(
 
 
 def test_forbidden_process_deduplication_per_workstation(tmp_path: Path) -> None:
-    """Repeated events on same workstation do not spam incidents; distinct workstations get distinct incidents."""
+    """Consecutive events produce one incident per affected workstation."""
     with TestClient(create_app(tmp_path / "test_dedup.db")) as client:
         session_id = _setup_session(client, ["PC01", "PC02"])
 

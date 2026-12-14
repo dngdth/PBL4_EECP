@@ -13,19 +13,25 @@ from app.application.dtos.exam_pipeline import (
     TelemetryInput,
 )
 from app.application.dtos.users import AssignSessionExaminersInput
+from app.application.use_cases.exam_sessions.management import ensure_workstations_available
 from app.application.use_cases.users.management import AssignSessionExaminers
 from app.domain.entities.exam_session import ExamSession
 from app.domain.entities.operations import Command, TelemetryEvent
 from app.domain.entities.session_workstation import SessionWorkstation
-from app.domain.exceptions.errors import InvalidStateTransitionError, PolicyValidationError
+from app.domain.exceptions.errors import (
+    ConcurrencyError,
+    InvalidStateTransitionError,
+    PolicyValidationError,
+)
 from app.domain.interfaces.unit_of_work import UnitOfWorkFactory
 from app.domain.services.policies import IncidentPolicy
 from app.domain.value_objects.enums import (
+    CommandStatus,
     CommandType,
     IncidentStatus,
     SessionState,
 )
-from app.domain.value_objects.primitives import new_id
+from app.domain.value_objects.primitives import assume_utc, new_id
 
 
 class ExamPipelineService:
@@ -64,6 +70,7 @@ class ExamPipelineService:
             workstation_ids=data.workstation_ids,
         )
         with self._uow_factory() as uow:
+            ensure_workstations_available(uow, set(session.workstations))
             uow.sessions.add(session)
             workstation_ids = sorted(session.workstations)
             if all(
@@ -101,8 +108,22 @@ class ExamPipelineService:
     def deploy_policy(self, data: DeployPolicyInput) -> ExamSession:
         with self._uow_factory() as uow:
             session = uow.sessions.get(data.session_id)
-            policy = session.deploy_policy(data.profile, data.rules)
-            targets = [session.gateway_id, *sorted(session.workstations)]
+            targets = sorted(session.workstations)
+            if session.gateway_id is None:
+                policy = session.assign_management_policy(data.profile, data.rules)
+            else:
+                policy = session.deploy_policy(data.profile, data.rules)
+                targets.insert(0, session.gateway_id)
+            uow.sessions.save(session)
+            for target in targets:
+                for previous in uow.commands.list_for_target(
+                    target, command_type=CommandType.APPLY_POLICY
+                ):
+                    if previous.session_id == session.id:
+                        previous.status = CommandStatus.FAILED
+                        previous.error = "superseded by a newer policy version"
+                        previous.next_retry_at = None
+                        uow.commands.save_if_active(previous)
             commands = [
                 Command(
                     session_id=session.id,
@@ -117,7 +138,6 @@ class ExamPipelineService:
                 )
                 for target in targets
             ]
-            uow.sessions.save(session)
             uow.commands.add_many(commands)
             uow.audits.append(
                 session.id,
@@ -208,6 +228,10 @@ class ExamPipelineService:
         occurred_from: datetime | None = None,
         occurred_to: datetime | None = None,
     ) -> tuple[list[TelemetryEvent], int]:
+        if occurred_from is not None:
+            occurred_from = assume_utc(occurred_from)
+        if occurred_to is not None:
+            occurred_to = assume_utc(occurred_to)
         with self._uow_factory() as uow:
             uow.sessions.get(session_id)
             events = uow.telemetry.list_for_session(session_id)
@@ -365,25 +389,91 @@ class ExamPipelineService:
             raise PolicyValidationError("late security event exceeded the delivery grace period")
 
     def finish_session(self, session_id: str, actor: str) -> ExamSession:
+        return self._finish_with_retry(session_id, actor)
+
+    def retry_gateway_restore(self, gateway_id: str, target_id: str) -> None:
+        """Resume previously authorized restore operations when a target reconnects."""
+
+        at = self._clock()
+        with self._uow_factory() as uow:
+            latest = {
+                command.session_id: command
+                for command in uow.commands.list_for_target(
+                    target_id, active_only=False, command_type=CommandType.RESTORE_BASELINE
+                )
+            }
+        for session_id, command in latest.items():
+            if command.status in {CommandStatus.FAILED, CommandStatus.TIMED_OUT} or (
+                command.status in {CommandStatus.PENDING, CommandStatus.DELIVERED}
+                and command.should_timeout(at)
+            ):
+                self._finish_with_retry(
+                    session_id, "control-server", reconnect=(gateway_id, target_id)
+                )
+
+    def _finish_with_retry(
+        self, session_id: str, actor: str, *, reconnect: tuple[str, str] | None = None
+    ) -> ExamSession:
+        for attempt in range(3):
+            try:
+                return self._finish_session(session_id, actor, reconnect=reconnect)
+            except ConcurrencyError:
+                if attempt == 2:
+                    raise
+        raise AssertionError("restore retry loop did not finish")
+
+    def _finish_session(
+        self, session_id: str, actor: str, *, reconnect: tuple[str, str] | None = None
+    ) -> ExamSession:
+        at = self._clock()
         with self._uow_factory() as uow:
             session = uow.sessions.get(session_id)
-            session.finish(datetime.now(UTC))
-            targets = [session.gateway_id, *sorted(session.workstations)]
-            commands = [
+            if reconnect and (
+                session.gateway_id != reconnect[0] or session.state != SessionState.RESTORING
+            ):
+                return session
+            if session.state == SessionState.NORMAL and session.gateway_id is not None:
+                return session
+            retrying = session.state == SessionState.RESTORING and session.gateway_id is not None
+            if not retrying:
+                session.finish(at)
+            targets = [
+                agent for agent in sorted(session.workstations)
+                if not session.workstations[agent].restored
+            ]
+            if session.gateway_id is not None and not session.gateway_restored:
+                targets.insert(0, session.gateway_id)
+            if reconnect:
+                targets = [target for target in targets if target == reconnect[1]]
+            targets = [
+                target for target in dict.fromkeys(targets)
+                if not any(
+                    command.session_id == session.id and not command.should_timeout(at)
+                    for command in uow.commands.list_for_target(
+                        target, command_type=CommandType.RESTORE_BASELINE
+                    )
+                )
+            ]
+            if retrying and not targets:
+                return session
+            uow.sessions.save(session)
+            payload = {"baseline": "NORMAL"}
+            if session.policy is not None:
+                payload["policy_hash"] = session.policy.policy_hash
+            uow.commands.add_many([
                 Command(
                     session_id=session.id,
                     target_id=target,
                     type=CommandType.RESTORE_BASELINE,
-                    payload={"baseline": "NORMAL"},
+                    payload=payload,
+                    created_at=at,
                 )
                 for target in targets
-            ]
-            uow.sessions.save(session)
-            uow.commands.add_many(commands)
+            ])
             uow.audits.append(
                 session.id,
                 actor=actor,
-                action="SESSION_FINISHED",
+                action="SESSION_RESTORE_RETRIED" if retrying else "SESSION_FINISHED",
                 target=session.id,
                 details={"restore_targets": targets},
             )

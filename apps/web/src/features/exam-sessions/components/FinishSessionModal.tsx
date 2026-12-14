@@ -26,7 +26,7 @@ export const FinishSessionModal: React.FC<FinishSessionModalProps> = ({
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const res = await finishSession(session.id);
+      const res = await finishSession(session);
       onSuccess(res.session);
       onClose();
     } catch (err: any) {
@@ -55,7 +55,7 @@ export const FinishSessionModal: React.FC<FinishSessionModalProps> = ({
         <div className="p-3 bg-surface-subtle border border-border rounded text-text">
           <p className="font-semibold text-text">Bạn có chắc chắn muốn kết thúc ca thi này?</p>
           <p className="text-xs text-text-muted mt-1 font-sans">
-            Thao tác này sẽ đóng phiên thi, thu hồi chính sách khóa máy và chuyển ca thi sang trạng thái <strong>ĐÃ KẾT THÚC (FINISHED)</strong>.
+            Thao tác này sẽ đóng phiên thi và gửi yêu cầu hoàn nguyên chính sách đến các máy trạm.
           </p>
         </div>
 

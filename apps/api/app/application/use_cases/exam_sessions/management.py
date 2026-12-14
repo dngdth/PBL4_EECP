@@ -50,15 +50,7 @@ class CreateExamSession:
                 )
             policy = session.assign_management_policy(profile.id, profile.rules)
             agents = [uow.agents.get(agent_id) for agent_id in agent_ids]
-            conflicts = _active_assignment_conflicts(uow, set(agent_ids))
-            if conflicts:
-                formatted = ", ".join(
-                    f"{agent_id} ({session_id})"
-                    for agent_id, session_id in sorted(conflicts.items())
-                )
-                raise SessionConflictError(
-                    f"agents already belong to active sessions: {formatted}"
-                )
+            ensure_workstations_available(uow, set(agent_ids))
             for agent in agents:
                 if agent.refresh_liveness(at):
                     uow.agents.save(agent)
@@ -368,9 +360,8 @@ def _policy_status(session: ExamSession, agent_id: str) -> str:
     return "NOT_ASSIGNED"
 
 
-def _active_assignment_conflicts(
-    uow: UnitOfWork, selected_ids: set[str]
-) -> dict[str, str]:
+def ensure_workstations_available(uow: UnitOfWork, selected_ids: set[str]) -> None:
+    uow.sessions.lock_for_workstation_assignment()
     conflicts: dict[str, str] = {}
     terminal_states = {SessionState.FINISHED, SessionState.NORMAL}
     for existing in uow.sessions.list_all():
@@ -380,4 +371,8 @@ def _active_assignment_conflicts(
             workstation = existing.workstations[agent_id]
             if workstation.readiness != Readiness.FAILED:
                 conflicts[agent_id] = existing.id
-    return conflicts
+    if conflicts:
+        formatted = ", ".join(
+            f"{agent_id} ({session_id})" for agent_id, session_id in sorted(conflicts.items())
+        )
+        raise SessionConflictError(f"agents already belong to active sessions: {formatted}")

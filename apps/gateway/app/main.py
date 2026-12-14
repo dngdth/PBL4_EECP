@@ -101,6 +101,7 @@ def create_app(
         actual_uplink,
         actual_buffer,
         event_flusher,
+        gateway_version=settings.version,
     )
     router_holder["router"] = gateway_router
 

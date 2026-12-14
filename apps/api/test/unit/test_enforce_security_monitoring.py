@@ -803,24 +803,14 @@ def test_process_renaming_evasion_is_detected_via_original_filename(tmp_path: Pa
     assert events[1]["action"] == "BLOCKED"
 
 
-def test_browser_policy_enforcement_configures_doh_and_proxy(tmp_path: Path) -> None:
-    calls = []
-
-    def runner(args, **_kwargs):
-        calls.append(args)
-        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
-
-    enforcer = WindowsPolicyEnforcer(tmp_path / "state.json", runner=runner)
+def test_browser_policy_enforcement_configures_doh_and_proxy(tmp_path: Path, browser_registry):
+    enforcer = WindowsPolicyEnforcer(tmp_path / "state.json")
     enforcer._enforce_browser_policies()
-
-    doh_calls = [c for c in calls if "DnsOverHttpsMode" in c]
-    proxy_calls = [c for c in calls if "ProxyMode" in c]
-    assert len(doh_calls) == 2
-    assert all("off" in c for c in doh_calls)
-    assert len(proxy_calls) == 2
-    assert all("direct" in c for c in proxy_calls)
-
-    calls.clear()
+    assert sorted((name, value) for (_, name), value in browser_registry.values.items()) == [
+        ("DnsOverHttpsMode", ("off", 1)),
+        ("DnsOverHttpsMode", ("off", 1)),
+        ("ProxyMode", ("direct", 1)),
+        ("ProxyMode", ("direct", 1)),
+    ]
     enforcer._restore_browser_policies()
-    assert len(calls) == 4
-    assert all(c[1] == "delete" for c in calls)
+    assert not browser_registry.values

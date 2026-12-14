@@ -37,6 +37,9 @@ POLICY_MARKER_END = "# END EECP MANAGED POLICY"
 USBSTOR_KEY = r"HKLM\SYSTEM\CurrentControlSet\Services\USBSTOR"
 CHROME_POLICY_KEY = r"HKLM\SOFTWARE\Policies\Google\Chrome"
 EDGE_POLICY_KEY = r"HKLM\SOFTWARE\Policies\Microsoft\Edge"
+BROWSER_POLICY_KEYS = (CHROME_POLICY_KEY, EDGE_POLICY_KEY)
+BROWSER_POLICY_VALUES = {"DnsOverHttpsMode": "off", "ProxyMode": "direct"}
+REG_SZ = 1
 
 LOGGER = logging.getLogger(__name__)
 
@@ -84,6 +87,46 @@ class AuditPolicyEnforcer:
         return
 
 
+class WindowsBrowserRegistry:
+    """Read and restore original registry data without formatting it as command output."""
+
+    def __init__(self, registry=None):
+        if registry is None:
+            import winreg
+
+            registry = winreg
+        self._registry = registry
+
+    def read(self, key: str, name: str) -> dict[str, Any] | None:
+        registry = self._registry
+        try:
+            with registry.OpenKey(
+                registry.HKEY_LOCAL_MACHINE, key.removeprefix("HKLM\\")
+            ) as handle:
+                value, kind = registry.QueryValueEx(handle, name)
+        except FileNotFoundError:
+            return None
+        entry = {"type": kind, "value": value}
+        if isinstance(value, bytes):
+            entry.update(value=value.hex(), binary=True)
+        return entry
+
+    def write(self, key: str, name: str, entry: dict[str, Any] | None) -> None:
+        registry = self._registry
+        subkey = key.removeprefix("HKLM\\")
+        if entry is None:
+            with suppress(FileNotFoundError), registry.OpenKey(
+                registry.HKEY_LOCAL_MACHINE, subkey, access=registry.KEY_SET_VALUE
+            ) as handle:
+                registry.DeleteValue(handle, name)
+            return
+        value = bytes.fromhex(entry["value"]) if entry.get("binary") else entry["value"]
+        with registry.CreateKeyEx(
+            registry.HKEY_LOCAL_MACHINE, subkey, access=registry.KEY_SET_VALUE
+        ) as handle:
+            registry.SetValueEx(handle, name, 0, entry["type"], value)
+
+
 class WindowsPolicyEnforcer:
     """Windows adapter for reversible application, network, and USB controls."""
 
@@ -102,10 +145,15 @@ class WindowsPolicyEnforcer:
         domain_resolver: DomainResolver | None = None,
         domain_refresh_seconds: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
+        browser_baseline_path: Path | None = None,
     ):
         if domain_refresh_seconds <= 0:
             raise ValueError("domain_refresh_seconds must be positive")
         self._state_path = state_path
+        self._browser_baseline_path = browser_baseline_path or state_path.with_name(
+            f"{state_path.name}.browser-baseline"
+        )
+        self._browser_registry = WindowsBrowserRegistry()
         self._hosts_path = hosts_path or (
             Path(os.getenv("SYSTEMROOT", r"C:\Windows")) / "System32" / "drivers" / "etc" / "hosts"
         )
@@ -195,13 +243,17 @@ class WindowsPolicyEnforcer:
         previous_hosts = self._read_hosts()
         previous_rules = self._rules_from_state(current)
         current_names = self._managed_rule_names(current)
+        browser_attempted = False
         try:
             # Block packets before modifying name resolution. Inbound + outbound
             # rules cover existing responses as well as subsequent requests.
             self._firewall.reconcile(desired_rules, current_names)
             self._write_blocked_domains(state["blocked_domains"])
+            browser_attempted = True
             if state["blocked_domains"]:
                 self._enforce_browser_policies()
+            else:
+                self._restore_browser_policies()
             if specification.usb_deny and not previous_usb_deny:
                 self._set_usb_start(4)
             elif previous_usb_deny and not specification.usb_deny:
@@ -212,6 +264,8 @@ class WindowsPolicyEnforcer:
                 session_id=specification.session_id,
             )
             self._store_process_observations(state)
+            if not state["blocked_domains"]:
+                self._browser_baseline_path.unlink(missing_ok=True)
             _write_state(self._state_path, state)
             self._next_domain_refresh = self._clock() + self._domain_refresh_seconds
             LOGGER.info(
@@ -222,8 +276,21 @@ class WindowsPolicyEnforcer:
         except (OSError, ValueError) as exc:
             with suppress(OSError, ValueError):
                 self._write_hosts(previous_hosts)
-            with suppress(OSError, ValueError):
-                self._restore_browser_policies()
+            browser_error = None
+            if browser_attempted:
+                try:
+                    if (
+                        current
+                        and current.get("mode") == "enforce"
+                        and current.get("blocked_domains")
+                    ):
+                        self._enforce_browser_policies()
+                    else:
+                        self._restore_browser_policies()
+                        self._browser_baseline_path.unlink(missing_ok=True)
+                except (OSError, ValueError) as rollback_error:
+                    browser_error = f"cannot roll back Windows browser policies: {rollback_error}"
+                    self._degraded_error = browser_error
             with suppress(OSError, ValueError):
                 self._firewall.reconcile(
                     previous_rules,
@@ -237,6 +304,8 @@ class WindowsPolicyEnforcer:
                 specification.session_id,
                 specification.policy_hash,
             )
+            if browser_error:
+                raise OSError(f"{exc}; {browser_error}") from exc
             raise exc
         return specification.policy_hash
 
@@ -248,6 +317,8 @@ class WindowsPolicyEnforcer:
         self._degraded_error = None
         state = self._load_state()
         if state and state.get("mode") == "audit":
+            self._restore_browser_policies()
+            self._browser_baseline_path.unlink(missing_ok=True)
             self._state_path.unlink(missing_ok=True)
             return
         rule_names = set(self._managed_rule_names(state))
@@ -260,6 +331,7 @@ class WindowsPolicyEnforcer:
             previous = state.get("usb_previous")
             self._set_usb_start(previous if isinstance(previous, int) else 3)
         self._firewall.remove_rules(sorted(rule_names))
+        self._browser_baseline_path.unlink(missing_ok=True)
         self._state_path.unlink(missing_ok=True)
         self._seen_processes.clear()
         self._process_outcomes.clear()
@@ -267,7 +339,11 @@ class WindowsPolicyEnforcer:
 
     def maintain(self) -> None:
         with self._operation_lock:
-            self._maintain_locked()
+            try:
+                self._maintain_locked()
+            except (OSError, ValueError) as exc:
+                self._degraded_error = str(exc)
+                raise
 
     def _maintain_locked(self) -> None:
         self._degraded_error = None
@@ -282,6 +358,9 @@ class WindowsPolicyEnforcer:
                 observation_error = f"DNS cache observation failed: {exc}"
                 LOGGER.warning("domain_observation result=failed error=%s", str(exc)[:500])
         state = self._load_state()
+        if not state or state.get("mode") != "enforce" or not state.get("blocked_domains"):
+            self._restore_browser_policies()
+            self._browser_baseline_path.unlink(missing_ok=True)
         if state:
             if state.get("mode") != "enforce":
                 return
@@ -511,36 +590,51 @@ class WindowsPolicyEnforcer:
             raise OSError("cannot update USB storage policy; run the Agent as Administrator")
 
     def _enforce_browser_policies(self) -> None:
-        """Lock down browser policies (disable DoH, force direct proxy) to prevent tunnel/bypass."""
-        for key in (CHROME_POLICY_KEY, EDGE_POLICY_KEY):
-            self._runner(
-                ["reg", "add", key, "/v", "DnsOverHttpsMode", "/t", "REG_SZ", "/d", "off", "/f"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self._runner(
-                ["reg", "add", key, "/v", "ProxyMode", "/t", "REG_SZ", "/d", "direct", "/f"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+        try:
+            baseline = self._load_browser_baseline()
+            current = {
+                key: {
+                    name: self._browser_registry.read(key, name) for name in BROWSER_POLICY_VALUES
+                }
+                for key in BROWSER_POLICY_KEYS
+            }
+            if baseline is None:
+                _write_state(self._browser_baseline_path, current, durable=True)
+            for key in BROWSER_POLICY_KEYS:
+                for name, value in BROWSER_POLICY_VALUES.items():
+                    desired = {"type": REG_SZ, "value": value}
+                    if current[key][name] != desired:
+                        self._browser_registry.write(key, name, desired)
+        except (OSError, ValueError) as exc:
+            raise OSError(f"cannot apply Windows browser policies: {exc}") from exc
 
     def _restore_browser_policies(self) -> None:
-        """Remove EECP-enforced browser policies when session ends."""
-        for key in (CHROME_POLICY_KEY, EDGE_POLICY_KEY):
-            self._runner(
-                ["reg", "delete", key, "/v", "DnsOverHttpsMode", "/f"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self._runner(
-                ["reg", "delete", key, "/v", "ProxyMode", "/f"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+        try:
+            baseline = self._load_browser_baseline()
+            if baseline is None:
+                return
+            for key in BROWSER_POLICY_KEYS:
+                for name, original in baseline[key].items():
+                    if self._browser_registry.read(key, name) != original:
+                        self._browser_registry.write(key, name, original)
+        except (OSError, ValueError, TypeError, OverflowError) as exc:
+            raise OSError(f"cannot restore Windows browser policies: {exc}") from exc
+
+    def _load_browser_baseline(self) -> dict[str, dict[str, Any]] | None:
+        try:
+            baseline = json.loads(self._browser_baseline_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            # An older Agent cannot tell us which values it changed.
+            return None
+        if not isinstance(baseline, dict) or baseline.keys() != set(BROWSER_POLICY_KEYS):
+            raise ValueError("invalid saved browser policy keys")
+        for values in baseline.values():
+            if not isinstance(values, dict) or values.keys() != BROWSER_POLICY_VALUES.keys():
+                raise ValueError("invalid saved browser policy names")
+            for entry in values.values():
+                if entry is not None:
+                    _validate_browser_registry_entry(entry)
+        return baseline
 
     def _terminate_denied(
         self, applications: list[str], *, session_id: str | None = None
@@ -964,14 +1058,32 @@ def _remove_managed_hosts_block(content: str) -> str:
     return pattern.sub("\n", content)
 
 
-def _write_state(path: Path, state: dict[str, Any]) -> None:
+def _write_state(path: Path, state: dict[str, Any], *, durable: bool = False) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(f"{path.suffix}.tmp")
-        temporary.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
+        with temporary.open("w", encoding="utf-8") as stream:
+            json.dump(state, stream, indent=2, sort_keys=True)
+            if durable:
+                stream.flush()
+                os.fsync(stream.fileno())
         temporary.replace(path)
     except OSError as exc:
         raise OSError(f"cannot persist EECP policy state: {exc}") from exc
+
+
+def _validate_browser_registry_entry(entry: Any) -> None:
+    if not isinstance(entry, dict) or type(entry.get("type")) is not int or "value" not in entry:
+        raise ValueError("invalid saved browser registry value")
+    value = entry["value"]
+    if entry.get("binary") is True and isinstance(value, str):
+        bytes.fromhex(value)
+    elif entry.get("binary") or not (
+        value is None
+        or type(value) in {str, int}
+        or (isinstance(value, list) and all(isinstance(part, str) for part in value))
+    ):
+        raise ValueError("invalid saved browser registry data")
 
 
 def _state_string_list(state: dict[str, Any], key: str) -> tuple[str, ...]:

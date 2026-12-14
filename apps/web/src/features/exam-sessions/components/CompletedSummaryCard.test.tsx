@@ -8,7 +8,7 @@ import { CompletedSummaryCard } from './CompletedSummaryCard';
 
 function render(restored: boolean, gatewayRestored = false, gatewayId: string | null = null) {
   const session = normalizeSession({
-    id: 'SES-1', status: 'FINISHED', name: 'Exam', room: 'LAB',
+    id: 'SES-1', status: gatewayId ? 'RESTORING' : 'FINISHED', name: 'Exam', room: 'LAB',
     gateway_id: gatewayId, gateway_restored: gatewayRestored,
     policy: { profile: 'TEST', rules: {} },
     agents: [{ id: 'PC01', status: 'ONLINE' }],
@@ -36,5 +36,6 @@ test('confirmed restore displays completion and removes retry', () => {
 
 test('pipeline session also requires gateway restore confirmation', () => {
   assert.match(render(true, false, 'GW-A'), /chưa khôi phục hoàn tất/);
+  assert.match(render(true, false, 'GW-A'), /Thử lại khôi phục/);
   assert.match(render(true, true, 'GW-A'), /Ca thi đã kết thúc và khôi phục hoàn tất/);
 });

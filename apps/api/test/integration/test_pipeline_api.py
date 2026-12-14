@@ -154,8 +154,6 @@ def test_start_gate_rejects_unready_session(tmp_path: Path) -> None:
 
 
 def test_deploy_policy_rejects_incompatible_protocol_v2_rules(tmp_path: Path) -> None:
-    from app.presentation.api.routers.gateways import _to_contract_command
-    from app.domain.entities.operations import Command as DomainCommand
 
     with TestClient(create_app(tmp_path / "reject-incompatible.db")) as client:
         created = client.post(
@@ -260,9 +258,11 @@ def test_deploy_policy_rejects_incompatible_protocol_v2_rules(tmp_path: Path) ->
 def test_deploy_policy_accepts_valid_protocol_v2_rules_and_verifies_command(
     tmp_path: Path,
 ) -> None:
-    from app.presentation.api.routers.gateways import _to_contract_command
     from app.domain.entities.operations import Command as DomainCommand
-    from contracts.v2 import Command as ContractCommand, CommandType as ContractCommandType
+    from app.presentation.api.routers.gateways import _to_contract_command
+
+    from contracts.v2 import Command as ContractCommand
+    from contracts.v2 import CommandType as ContractCommandType
 
     with TestClient(create_app(tmp_path / "accept-valid.db")) as client:
         created = client.post(
@@ -308,6 +308,7 @@ def test_deploy_policy_accepts_valid_protocol_v2_rules_and_verifies_command(
         assert cmd_raw["type"] == "APPLY_POLICY"
 
         from datetime import datetime
+
         from app.domain.value_objects.enums import CommandType as DomainCommandType
 
         domain_cmd = DomainCommand(
@@ -326,7 +327,8 @@ def test_deploy_policy_accepts_valid_protocol_v2_rules_and_verifies_command(
         assert contract_cmd.payload.policy.rules.devices.usb == "deny"
 
         # Verify policy hash consistency with Protocol v2
-        from contracts.v2 import PolicyRules as ContractPolicyRules, compute_policy_hash
+        from contracts.v2 import PolicyRules as ContractPolicyRules
+        from contracts.v2 import compute_policy_hash
         expected_hash = compute_policy_hash(
             "STANDARD_EXAM_POLICY",
             1,
@@ -507,8 +509,14 @@ def test_finished_session_rejects_policy_deployment(tmp_path: Path) -> None:
         gw_cmd = client.get("/api/v1/agents/gw-f301/commands").json()[0]
         pc_cmd = client.get("/api/v1/agents/PC01/commands").json()[0]
         hash_val = client.get(f"/api/v1/sessions/{session_id}").json()["policy"]["policy_hash"]
-        client.post(f"/api/v1/commands/{gw_cmd['id']}/acknowledge", json={"success": True, "policy_hash": hash_val, "actor": "gw-f301"})
-        client.post(f"/api/v1/commands/{pc_cmd['id']}/acknowledge", json={"success": True, "policy_hash": hash_val, "actor": "PC01"})
+        client.post(
+            f"/api/v1/commands/{gw_cmd['id']}/acknowledge",
+            json={"success": True, "policy_hash": hash_val, "actor": "gw-f301"},
+        )
+        client.post(
+            f"/api/v1/commands/{pc_cmd['id']}/acknowledge",
+            json={"success": True, "policy_hash": hash_val, "actor": "PC01"},
+        )
 
         # Submit preflight to make workstation READY
         client.post(
@@ -534,8 +542,14 @@ def test_finished_session_rejects_policy_deployment(tmp_path: Path) -> None:
         # Acknowledge restore commands for gateway and PC01
         gw_restore = client.get("/api/v1/agents/gw-f301/commands").json()[0]
         pc_restore = client.get("/api/v1/agents/PC01/commands").json()[0]
-        client.post(f"/api/v1/commands/{gw_restore['id']}/acknowledge", json={"success": True, "actor": "gw-f301"})
-        client.post(f"/api/v1/commands/{pc_restore['id']}/acknowledge", json={"success": True, "actor": "PC01"})
+        client.post(
+            f"/api/v1/commands/{gw_restore['id']}/acknowledge",
+            json={"success": True, "actor": "gw-f301"},
+        )
+        client.post(
+            f"/api/v1/commands/{pc_restore['id']}/acknowledge",
+            json={"success": True, "actor": "PC01"},
+        )
 
         normal = client.get(f"/api/v1/sessions/{session_id}").json()
         assert normal["state"] == "NORMAL"

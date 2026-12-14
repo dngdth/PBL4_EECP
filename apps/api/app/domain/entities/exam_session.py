@@ -185,16 +185,18 @@ class ExamSession:
             raise InvalidStateTransitionError(
                 "management policy assignment requires a direct session"
             )
-        if self.state != SessionState.CREATED:
+        if self.state not in {SessionState.CREATED, SessionState.READY}:
             raise InvalidStateTransitionError(
-                "management policy can only be assigned while session is CREATED"
+                "management policy can only be assigned before the exam starts"
             )
         next_version = 1 if self.policy is None else self.policy.version + 1
         self.policy = PolicyDocument.create(profile, rules, next_version)
+        self.state = SessionState.CREATED
         for workstation in self.workstations.values():
             workstation.desired_policy_hash = self.policy.policy_hash
             workstation.actual_policy_hash = None
             workstation.readiness = Readiness.UNKNOWN
+            workstation.preflight_checks = []
             workstation.restored = False
         self.updated_at = utc_now()
         return self.policy

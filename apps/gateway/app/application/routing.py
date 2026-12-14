@@ -12,9 +12,11 @@ from apps.gateway.app.application.ports import (
 )
 from contracts.v2 import (
     Ack,
+    AckStatus,
     AgentHello,
     AgentSessionState,
     Command,
+    CommandType,
     DeliveryFailure,
     Event,
     EventReceipt,
@@ -36,8 +38,11 @@ class GatewayRouter:
         backend: BackendSender,
         event_buffer: EventStore | None = None,
         event_flusher: EventDelivery | None = None,
+        *,
+        gateway_version: str = "gateway-v2",
     ):
         self._gateway_id = gateway_id
+        self._gateway_version = gateway_version
         self._connections = connections
         self._presence = presence
         self._backend = backend
@@ -191,6 +196,31 @@ class GatewayRouter:
             raise ValueError("command target does not match envelope target")
         if envelope.correlation_id != command.correlation_id:
             raise ValueError("command correlation does not match envelope")
+        if command.target_id == self._gateway_id:
+            if envelope.source_id != "backend" or command.command_type not in {
+                CommandType.APPLY_POLICY, CommandType.RESTORE_BASELINE,
+            }:
+                raise ValueError("command is not addressed to the Gateway by the Backend")
+            # The Gateway confirms its coordination step. Workstations still execute and ACK
+            # their own signed commands separately.
+            ack = Ack(
+                protocol_version=2,
+                ack_id=f"ack_{command.command_id}",
+                command_id=command.command_id,
+                status=AckStatus.SUCCEEDED,
+                applied_hash=command.policy_hash,
+                service_version=self._gateway_version,
+                occurred_at=datetime.now(UTC),
+                correlation_id=command.correlation_id,
+            )
+            await self._backend.send(self._envelope(
+                GatewayMessageType.ACK,
+                ack.ack_id,
+                self._gateway_id,
+                ack.model_dump(mode="json", exclude_none=True),
+                correlation_id=command.correlation_id,
+            ))
+            return
         delivered = await self._connections.send(command.target_id, envelope.to_json())
         if delivered:
             return

@@ -41,6 +41,18 @@ class _CompatConnection:
             "SELECT pg_advisory_xact_lock(hashtext('eecp:user-management'))"
         )
 
+    def lock_session_assignments(self) -> None:
+        self._lock_scope("eecp:session-assignments")
+
+    def lock_audit_scope(self, session_id: str | None) -> None:
+        scope = "eecp:audit:global" if session_id is None else f"eecp:audit:session:{session_id}"
+        self._lock_scope(scope)
+
+    def _lock_scope(self, scope: str) -> None:
+        self._connection.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (scope,)
+        )
+
     def close(self) -> None:
         # Read-only repository calls still open a PostgreSQL transaction. End it
         # explicitly before returning the connection to avoid pool-side rollback.

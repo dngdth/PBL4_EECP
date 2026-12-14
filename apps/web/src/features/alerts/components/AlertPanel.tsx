@@ -1,6 +1,7 @@
 import React from 'react';
 import { ShieldAlert, ArrowRight } from 'lucide-react';
 import { Workstation, ExamSession } from '@/src/domain';
+import { WORKSTATION_STATUS_LABELS } from '@/src/shared/config/labels';
 
 export interface AlertPanelProps {
   workstations?: Workstation[];
@@ -15,8 +16,8 @@ export const AlertPanel: React.FC<AlertPanelProps> = ({
   onInspectWorkstation,
 }) => {
   const wsList = workstations || session?.workstations || [];
-  const warningWorkstations = wsList.filter((w) => w.status === 'WARNING');
-  const failedWorkstations = wsList.filter((w) => w.status === 'FAILED');
+  const warningWorkstations = wsList.filter((w) => w.status === 'WARNING' || w.status === 'DEGRADED');
+  const failedWorkstations = wsList.filter((w) => w.status === 'FAILED' || w.status === 'OFFLINE');
 
   const totalAnomalies = warningWorkstations.length + failedWorkstations.length;
   const securityAlerts = (session?.security_events || []).filter(
@@ -35,7 +36,7 @@ export const AlertPanel: React.FC<AlertPanelProps> = ({
           </h3>
         </div>
         <span className="text-[11px] text-text-muted font-sans">
-          Hãy kiểm tra và chạy lại tiền kiểm trước khi phát đề
+          Kiểm tra tình trạng máy trạm và các sự kiện bên dưới.
         </span>
       </div>
 
@@ -68,7 +69,9 @@ export const AlertPanel: React.FC<AlertPanelProps> = ({
                 {ws.id}
               </span>
               <span className="font-sans text-xs font-medium text-text">
-                {ws.preflight_details?.notes || 'Lỗi kiểm tra tiền kiểm'}
+                {ws.status === 'OFFLINE'
+                  ? WORKSTATION_STATUS_LABELS.OFFLINE
+                  : ws.preflight_details?.notes || 'Lỗi kiểm tra tiền kiểm'}
               </span>
             </div>
 

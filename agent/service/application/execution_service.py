@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agent.application.privileged_execution import PrivilegedExecutionPort
-from agent.service.application.replay_journal import ReplayJournal
+from agent.service.application.replay_journal import ReplayJournal, RestoredPolicy
 from contracts.v2 import (
     AckStatus,
     ApplyPolicyPayload,
@@ -61,10 +61,17 @@ class ExecutionService(PrivilegedExecutionPort):
         self._command_target_id = command_target_id
         self._processed: OrderedDict[str, tuple[str, ServiceResult]] = OrderedDict()
         self._journal = (
-            ReplayJournal(replay_path, replay_capacity, clock=clock)
+            ReplayJournal(
+                replay_path,
+                replay_capacity,
+                clock=clock,
+                restoration_key=command_verification_key if require_authorized_commands else "",
+                restoration_target=command_target_id,
+            )
             if replay_path is not None
             else None
         )
+        self._last_restored_policy = self._journal.last_restored_policy if self._journal else None
         self._active_policy_hash = active_policy_hash
         self._active_session_id = active_session_id
         self._execution_lock = threading.RLock()
@@ -102,13 +109,19 @@ class ExecutionService(PrivilegedExecutionPort):
                 if (
                     self._require_authorized_commands
                     and request.operation == CommandType.RESTORE_BASELINE
-                    and self._active_session_id is not None
-                    and request.session_id != self._active_session_id
+                    and (
+                        self._active_session_id not in {None, request.session_id}
+                        or (
+                            result.status == AckStatus.SUCCEEDED
+                            and not self._matches_restored_policy(request)
+                        )
+                    )
                 ):
                     return self._failure(
                         request,
                         ErrorCode.SESSION_MISMATCH,
-                        "restore session does not match the active policy session",
+                        "restore session does not match the active policy session "
+                        "or confirmed baseline",
                         rejected=True,
                     )
                 return result
@@ -123,14 +136,33 @@ class ExecutionService(PrivilegedExecutionPort):
         if validation_failure is not None:
             return validation_failure
 
-        result = self._executor.execute(request)
+        already_restored = self._matches_restored_policy(request)
+        if already_restored:
+            result = ServiceResult(
+                protocol_version=2,
+                request_id=request.request_id,
+                command_id=request.command_id,
+                status=AckStatus.SUCCEEDED,
+                service_version=self._service_version,
+                occurred_at=self._clock(),
+                correlation_id=request.correlation_id,
+            )
+        else:
+            if request.operation == CommandType.APPLY_POLICY and self._last_restored_policy:
+                # Persist invalidation before touching the machine. An interrupted or
+                # partially failed apply must not leave a receipt for the old baseline.
+                self._remember_restored_policy(None)
+            result = self._executor.execute(request)
         if result.status == AckStatus.SUCCEEDED:
             if request.operation == CommandType.APPLY_POLICY:
                 self._active_policy_hash = result.applied_hash
                 self._active_session_id = request.session_id
             elif request.operation == CommandType.RESTORE_BASELINE:
+                restored_hash = request.policy_hash or self._active_policy_hash
                 self._active_policy_hash = None
                 self._active_session_id = None
+                if self._require_authorized_commands and not already_restored:
+                    self._remember_restored_policy((request.session_id, restored_hash))
             elif (
                 request.operation == CommandType.HEALTH_CHECK
                 and self._active_policy_hash is not None
@@ -153,6 +185,24 @@ class ExecutionService(PrivilegedExecutionPort):
                 result,
             )
         return result
+
+    def _remember_restored_policy(self, restored_policy: RestoredPolicy | None) -> None:
+        if self._journal is not None:
+            self._journal.set_last_restored_policy(restored_policy)
+        self._last_restored_policy = restored_policy
+
+    def _matches_restored_policy(self, request: ServiceRequest) -> bool:
+        return (
+            self._require_authorized_commands
+            and request.operation == CommandType.RESTORE_BASELINE
+            and self._active_session_id is None
+            and self._active_policy_hash is None
+            and self._last_restored_policy is not None
+            and request.session_id == self._last_restored_policy[0]
+            and (
+                request.policy_hash is None or request.policy_hash == self._last_restored_policy[1]
+            )
+        )
 
     def execute(self, request: ServiceRequest) -> ServiceResult:
         return self.handle(request)
@@ -207,11 +257,12 @@ class ExecutionService(PrivilegedExecutionPort):
             self._require_authorized_commands
             and request.operation == CommandType.RESTORE_BASELINE
             and request.session_id != self._active_session_id
+            and not self._matches_restored_policy(request)
         ):
             return self._failure(
                 request,
                 ErrorCode.SESSION_MISMATCH,
-                "restore session does not match the active policy session",
+                "restore session does not match the active policy session or confirmed baseline",
                 rejected=True,
             )
         return None

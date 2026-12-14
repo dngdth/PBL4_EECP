@@ -226,9 +226,10 @@ def test_gateway_uplink_rejects_ack_from_wrong_agent(
     monkeypatch.setenv("EECP_GATEWAY_BOOTSTRAP_TOKEN", "test-token")
     app = create_app(tmp_path / "gateway-ack-mismatch.db")
     with TestClient(app) as client:
+        gateway_headers = {"Authorization": "Bearer test-token"}
         with client.websocket_connect(
             "/api/v2/gateways/ws/GW-A",
-            headers={"Authorization": "Bearer test-token"},
+            headers=gateway_headers,
         ) as websocket:
             hello = GatewayHello(
                 protocol_version=2,
@@ -309,11 +310,14 @@ def test_production_like_disables_http_ack_while_gateway_ack_succeeds(
     app.state.token_service = TokenService(
         "phase-9-http-auth-key-that-is-at-least-thirty-two-bytes"
     )
+    admin_token = app.state.token_service.issue(Principal("admin-user", Role.ADMIN, frozenset()))
+    headers = {"Authorization": f"Bearer {admin_token}"}
 
     with TestClient(app) as client:
+        gateway_headers = {"Authorization": "Bearer prod-gw-token"}
         with client.websocket_connect(
             "/api/v2/gateways/ws/GW-PROD",
-            headers={"Authorization": "Bearer prod-gw-token"},
+            headers=gateway_headers,
         ) as websocket:
             hello = GatewayHello(
                 protocol_version=2,
@@ -345,7 +349,11 @@ def test_production_like_disables_http_ack_while_gateway_ack_succeeds(
             )
 
             deadline = time.monotonic() + 2
-            while client.get("/api/v2/gateways/agents/AGT-PROD").json() is None:
+            while True:
+                binding = client.get("/api/v2/gateways/agents/AGT-PROD", headers=headers)
+                assert binding.status_code == 200
+                if binding.json() is not None:
+                    break
                 assert time.monotonic() < deadline
                 time.sleep(0.01)
 
@@ -357,12 +365,9 @@ def test_production_like_disables_http_ack_while_gateway_ack_succeeds(
             assert command.target_id == "AGT-PROD"
 
             # 1. Direct HTTP ACK is disabled in production-like for any role
-            admin_token = app.state.token_service.issue(
-                Principal("admin-user", Role.ADMIN, frozenset())
-            )
             http_ack = client.post(
                 f"/api/v1/commands/{command.command_id}/acknowledge",
-                headers={"Authorization": f"Bearer {admin_token}"},
+                headers=headers,
                 json={
                     "success": True,
                     "policy_hash": command.policy_hash,
@@ -420,9 +425,10 @@ def test_gateway_ack_rejected_when_command_pending_and_succeeds_when_delivered(
     monkeypatch.setenv("EECP_GATEWAY_BOOTSTRAP_TOKEN", "test-token")
     app = create_app(tmp_path / "gateway-pending-ack.db")
     with TestClient(app) as client:
+        gateway_headers = {"Authorization": "Bearer test-token"}
         with client.websocket_connect(
             "/api/v2/gateways/ws/GW-A",
-            headers={"Authorization": "Bearer test-token"},
+            headers=gateway_headers,
         ) as websocket:
             hello = GatewayHello(
                 protocol_version=2,

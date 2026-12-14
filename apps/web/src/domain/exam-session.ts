@@ -62,6 +62,7 @@ export interface ExamSession {
   policy?: PolicyConfig;
   created_at: string;
   updated_at: string;
+  finished_at?: string;
   activity_log: ActivityItem[];
   security_events: SecurityEvent[];
 }

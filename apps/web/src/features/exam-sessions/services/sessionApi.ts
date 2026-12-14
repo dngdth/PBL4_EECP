@@ -209,43 +209,17 @@ export async function startSession(
 }
 
 export async function finishSession(
-  sessionId: string,
-  hasGateway = false
+  session: Pick<ExamSession, 'id' | 'gateway_id'>,
 ): Promise<{ message: string; session: ExamSession }> {
-  try {
-    const raw = await apiClient<any>(`/sessions/${sessionId}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: 'FINISHED', actor: 'teacher' }),
-    });
-    return {
-      message: 'Đã kết thúc ca thi thành công.',
-      session: normalizeSession(raw),
-    };
-  } catch (err: any) {
-    if (err?.message?.includes('FINISHED') || err?.detail?.includes('FINISHED')) {
-      const current = await getSession(sessionId);
-      return {
-        message: 'Ca thi đã được kết thúc.',
-        session: current,
-      };
-    }
-    if (hasGateway) {
-      try {
-        const payload = {
-          actor: 'teacher',
-        };
-        const raw = await apiClient<any>(`/sessions/${sessionId}/finish`, {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
-        return {
-          message: 'Đã kết thúc ca thi thành công.',
-          session: normalizeSession(raw),
-        };
-      } catch {
-        throw err;
-      }
-    }
-    throw err;
+  if (!session.gateway_id) {
+    return updateSessionStatus(session.id, 'FINISHED');
   }
+  const raw = await apiClient<any>(`/sessions/${session.id}/finish`, {
+    method: 'POST',
+    body: JSON.stringify({ actor: 'teacher' }),
+  });
+  return {
+    message: 'Đã kết thúc ca thi và yêu cầu khôi phục.',
+    session: normalizeSession(raw),
+  };
 }

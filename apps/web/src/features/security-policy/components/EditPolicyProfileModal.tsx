@@ -66,24 +66,26 @@ export const EditPolicyProfileModal: React.FC<EditPolicyProfileModalProps> = ({
     setIsLoading(true);
     setErrorMsg(null);
 
-    const blockNetList: string[] = [];
-    if (blockAi) blockNetList.push('generative_ai');
-    if (blockSocial) blockNetList.push('social_network');
+    const { applications, network, devices } = profile.rules;
+    const allowed = parseProcessList(allowedApps);
+    const denied = parseProcessList(deniedApps);
+    const blockNetList = (network?.block || []).filter(
+      (category) => (category !== 'generative_ai' || blockAi) &&
+        (category !== 'social_network' || blockSocial),
+    );
+    if (blockAi && !blockNetList.includes('generative_ai')) blockNetList.push('generative_ai');
+    if (blockSocial && !blockNetList.includes('social_network')) blockNetList.push('social_network');
 
     const payload: UpdatePolicyProfileInput = {
       label: label.trim(),
       description: description.trim() || `Chính sách ${label.trim()}`,
       rules: {
-        applications: {
-          allow: parseProcessList(allowedApps),
-          deny: parseProcessList(deniedApps),
-        },
-        network: {
-          block: blockNetList,
-        },
-        devices: {
-          usb: usbBlocked ? 'deny' : 'allow',
-        },
+        ...profile.rules,
+        ...(applications || allowed.length || denied.length
+          ? { applications: { ...applications, allow: allowed, deny: denied } }
+          : {}),
+        ...(network || blockNetList.length ? { network: { ...network, block: blockNetList } } : {}),
+        ...(devices || usbBlocked ? { devices: { ...devices, usb: usbBlocked ? 'deny' : 'allow' } } : {}),
       },
     };
 

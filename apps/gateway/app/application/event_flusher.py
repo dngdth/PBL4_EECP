@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
 from collections.abc import Callable
 from contextlib import suppress
@@ -13,6 +14,8 @@ from contracts.v2 import (
     GatewayEnvelope,
     PresenceHealth,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class EventFlusher:
@@ -97,24 +100,30 @@ class EventFlusher:
         if self._uplink.status != PresenceHealth.ONLINE:
             return
         now = self._clock()
-        for record in self._buffer.due(now, self._batch_size):
+        records = await asyncio.to_thread(self._buffer.due, now, self._batch_size)
+        for record in records:
             attempt = record.attempt_count + 1
             exponent = min(attempt - 1, 30)
             delay = min(self._maximum, self._initial * (2**exponent))
             delay *= 1 + self._jitter_ratio * self._jitter()
             retry_at = now + timedelta(seconds=delay)
-            self._buffer.mark_in_flight(record.event_id, retry_at)
+            await asyncio.to_thread(self._buffer.mark_in_flight, record.event_id, retry_at)
             try:
                 await self._uplink.send(record.envelope)
                 if attempt > 1:
                     self.events_retried += 1
             except (OSError, asyncio.QueueFull) as exc:
-                self._buffer.schedule_retry(record.event_id, retry_at, str(exc))
+                await asyncio.to_thread(
+                    self._buffer.schedule_retry, record.event_id, retry_at, str(exc)
+                )
                 self.events_retried += 1
 
     async def _run(self) -> None:
         while not self._stop.is_set():
-            await self.flush_once()
             self._wake.clear()
+            try:
+                await self.flush_once()
+            except OSError as exc:
+                logger.warning("Gateway event flush will retry after a storage failure: %s", exc)
             with suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout=self._poll_interval)

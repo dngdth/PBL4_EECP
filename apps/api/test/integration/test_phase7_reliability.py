@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -13,9 +14,9 @@ from app.domain.value_objects.enums import SessionState
 from app.infrastructure.di.container import build_container
 from app.presentation.api.routers.gateways import _handle_gateway_message
 
+from apps.gateway.app.application.event_flusher import EventFlusher
 from apps.gateway.app.connections import AgentConnectionManager
 from apps.gateway.app.event_buffer import EventBuffer, EventBufferFullError
-from apps.gateway.app.event_flusher import EventFlusher
 from apps.gateway.app.presence import PresenceStore
 from apps.gateway.app.routing import GatewayRouter
 from contracts.v2 import (
@@ -176,6 +177,46 @@ def test_background_flusher_wakes_and_sends_after_uplink_recovery(
                     break
                 await asyncio.sleep(0.01)
             assert Event.model_validate(uplink.messages[0].payload).event_id == "EVT-001"
+        finally:
+            await flusher.stop()
+
+    asyncio.run(scenario())
+
+
+def test_background_flusher_survives_transient_sqlite_connection_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario() -> None:
+        buffer = EventBuffer(tmp_path / "sqlite-retry.db", max_rows=10, degraded_threshold=8)
+        buffer.put(_event(), now=NOW)
+        connect = buffer._connect
+        connection_attempts = 0
+
+        def fail_first_connection():
+            nonlocal connection_attempts
+            connection_attempts += 1
+            if connection_attempts == 1:
+                raise sqlite3.OperationalError("temporary database lock")
+            return connect()
+
+        monkeypatch.setattr(buffer, "_connect", fail_first_connection)
+        uplink = Uplink(PresenceHealth.ONLINE)
+        sent = asyncio.Event()
+        send = uplink.send
+
+        async def signal_after_send(envelope):
+            await send(envelope)
+            sent.set()
+
+        monkeypatch.setattr(uplink, "send", signal_after_send)
+        flusher = _flusher(buffer, uplink, clock=lambda: NOW)
+        await flusher.start()
+        try:
+            await asyncio.wait_for(sent.wait(), timeout=3)
+            assert connection_attempts > 1
+            assert [message.message_id for message in uplink.messages] == ["EVT-001"]
+            await flusher.handle_receipt(_receipt("EVT-001", EventReceiptStatus.ACCEPTED))
+            assert buffer.count() == 0
         finally:
             await flusher.stop()
 

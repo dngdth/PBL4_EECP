@@ -26,7 +26,8 @@ function loadModule(url: URL, imports: Record<string, unknown>, globals: Record<
 
 function browser() {
   const storage = new Map([['eecp_access_token', 'original-token']]);
-  const timers = new Map<number, () => void>();
+  const timers = new Map<number, () => unknown>();
+  const delays = new Map<number, number>();
   const intervals = new Map<number, () => void>();
   const events: string[] = [];
   let nextTimer = 0;
@@ -37,14 +38,22 @@ function browser() {
   };
   const window = {
     location: { href: 'https://review.local/', protocol: 'https:' },
-    setTimeout: (fn: () => void) => { timers.set(++nextTimer, fn); return nextTimer; },
-    clearTimeout: (id: number) => timers.delete(id),
+    setTimeout: (fn: () => unknown, delay: number) => {
+      const id = ++nextTimer;
+      delays.set(id, delay);
+      timers.set(id, () => {
+        window.clearTimeout(id);
+        return fn();
+      });
+      return id;
+    },
+    clearTimeout: (id: number) => { timers.delete(id); delays.delete(id); },
     setInterval: (fn: () => void) => { intervals.set(++nextTimer, fn); return nextTimer; },
     clearInterval: (id: number) => intervals.delete(id),
     dispatchEvent: (event: { type: string }) => events.push(event.type),
     addEventListener: () => {}, removeEventListener: () => {},
   };
-  return { storage, sessionStorage, window, timers, intervals, events };
+  return { storage, sessionStorage, window, timers, delays, intervals, events };
 }
 
 function realtimeHarness() {
@@ -128,7 +137,7 @@ test('disconnect cancels retry and heartbeat and ignores the delayed close', () 
   h.cleanup();
 });
 
-async function authHarness(refresh: () => Promise<unknown>) {
+async function authHarness(refresh: () => Promise<unknown>, getTokenRemainingMs = () => 3600000) {
   const state = browser();
   const effects: Array<() => unknown> = [];
   let reconnects = 0;
@@ -143,6 +152,7 @@ async function authHarness(refresh: () => Promise<unknown>) {
     useState: (initial: unknown) => [typeof initial === 'function' ? initial() : initial, () => {}],
     createElement: () => null,
   };
+  const errors = loadModule(new URL('../../shared/api/errors.ts', import.meta.url), {}, {});
   const auth = loadModule(new URL('./authContext.tsx', import.meta.url), {
     react,
     './authApi': {
@@ -150,9 +160,10 @@ async function authHarness(refresh: () => Promise<unknown>) {
       refreshToken: refresh,
     },
     './token': {
-      getTokenRemainingMs: () => 3600000, isTokenExpired: () => false,
+      getTokenRemainingMs, isTokenExpired: () => false,
       parseTokenPayload: () => ({ sub: 'admin', role: 'ADMIN' }),
     },
+    '@/src/shared/api/errors': errors,
     '@/src/shared/api/realtime': {
       disconnectRealtime: () => {}, reconnectRealtime: () => { reconnects += 1; },
     },
@@ -161,7 +172,7 @@ async function authHarness(refresh: () => Promise<unknown>) {
   effects[0]();
   await new Promise(resolve => setImmediate(resolve));
   return {
-    ...state, reconnects: () => reconnects,
+    ...state, reconnects: () => reconnects, ApiError: errors.ApiError,
     refresh: state.timers.values().next().value as () => Promise<void>,
   };
 }
@@ -192,6 +203,36 @@ test('an old refresh failure cannot clear a newly signed-in session', async () =
   fail!(new Error('old session revoked'));
   await refreshing;
   assert.equal(h.storage.get('eecp_access_token'), 'new-login-token');
+});
+
+test('transient refresh failure preserves the current session and retries', async () => {
+  let attempts = 0;
+  const h = await authHarness(async () => {
+    if (++attempts === 1) throw new h.ApiError('Service unavailable', 503);
+    return { access_token: 'retried-token', user: {} };
+  });
+  await h.refresh();
+  assert.equal(h.storage.get('eecp_access_token'), 'original-token');
+  assert.deepEqual([...h.delays.values()], [1000]);
+  await h.timers.values().next().value!();
+  assert.equal(h.storage.get('eecp_access_token'), 'retried-token');
+  assert.equal(h.reconnects(), 1);
+});
+
+test('refresh retries stop at the original token expiry', async () => {
+  let remainingMs = 400;
+  let attempts = 0;
+  const h = await authHarness(async () => {
+    attempts += 1;
+    throw new h.ApiError('Network unavailable', 0);
+  }, () => remainingMs);
+  await h.refresh();
+  assert.deepEqual([...h.delays.values()], [400]);
+  remainingMs = 0;
+  await h.timers.values().next().value!();
+  assert.equal(attempts, 1);
+  assert.equal(h.storage.has('eecp_access_token'), false);
+  assert.equal(h.timers.size, 0);
 });
 
 for (const tokenChanged of [false, true]) {

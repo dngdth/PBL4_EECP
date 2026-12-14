@@ -7,8 +7,10 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from app.application.dtos.agents import RegisterAgentInput
 from app.application.dtos.gateways import BindAgentToGatewayInput, RegisterGatewayInput
 from app.application.security import Principal, Role
+from app.domain.entities.exam_session import ExamSession, WorkstationSession
 from app.infrastructure.security import TokenService
 from app.main import create_app
 from app.presentation.api.routers.gateways import _handle_gateway_message
@@ -141,6 +143,52 @@ def test_merged_evidence_lists_every_linked_event_without_replacing_primary(
     assert values[0]["event_id"] == "evt1"
     assert set(values[0]["event_ids"]) == {"evt1", "evt2"}
     assert len(values[0]["frames"]) == 1
+
+
+def test_exact_evidence_lookup_includes_older_records_and_keeps_session_and_agent_scope(
+    tmp_path, monkeypatch
+):
+    app, backend, session_id, oldest = setup_backend(tmp_path, monkeypatch)
+    assert ingest(backend, oldest).status_code == 200
+
+    container = app.state.container
+    container.register_agent(RegisterAgentInput("PC02", "LAB-PC02", "192.0.2.11", "1.1.0"))
+    other_session = ExamSession.create("Other exam", "LAB", "GW1", ["PC02"])
+    with container.database.unit_of_work() as uow:
+        session = uow.sessions.get(session_id)
+        session.workstations["PC02"] = WorkstationSession("PC02")
+        uow.sessions.save(session)
+        uow.sessions.add(other_session)
+        uow.commit()
+
+    newer_time = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
+    with app.state.screen_store.connection() as connection:
+        connection.executemany(
+            """INSERT INTO screen_evidence (id, session_id, agent_id, status, created_at)
+               VALUES (?, ?, ?, 'ready', ?)""",
+            [(f"newer-{index}", session_id, "PC01", newer_time) for index in range(200)],
+        )
+
+    path = f"/api/v1/sessions/{session_id}/screen/evidence"
+    recent = backend.get(path, params={"agent_id": "PC01"})
+    assert recent.status_code == 200
+    assert len(recent.json()) == 200
+    assert oldest.evidence_id not in {item["id"] for item in recent.json()}
+
+    exact = backend.get(path, params={"agent_id": "PC01", "evidence_id": oldest.evidence_id})
+    assert exact.status_code == 200
+    assert [item["id"] for item in exact.json()] == [oldest.evidence_id]
+    assert [item["frame_id"] for item in exact.json()[0]["frames"]] == [oldest.frame_id]
+
+    wrong_agent = backend.get(path, params={"agent_id": "PC02", "evidence_id": oldest.evidence_id})
+    assert wrong_agent.status_code == 200
+    assert wrong_agent.json() == []
+    wrong_session = backend.get(
+        f"/api/v1/sessions/{other_session.id}/screen/evidence",
+        params={"evidence_id": oldest.evidence_id},
+    )
+    assert wrong_session.status_code == 200
+    assert wrong_session.json() == []
 
 
 def test_gateway_reloads_old_manifests_without_optional_timing_field(tmp_path):

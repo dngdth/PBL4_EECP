@@ -266,13 +266,20 @@ class ScreenStore:
             value["status"] = "expired" if value["status"] != "unavailable" else "unavailable"
         return value
 
-    def list_evidence(self, session_id: str, agent_id: str | None = None) -> list[dict]:
+    def list_evidence(
+        self, session_id: str, agent_id: str | None = None, *, evidence_id: str | None = None
+    ) -> list[dict]:
+        query = "SELECT * FROM screen_evidence WHERE session_id=?"
+        params = [session_id]
+        if agent_id is not None:
+            query += " AND agent_id=?"
+            params.append(agent_id)
+        if evidence_id is not None:
+            query += " AND id=?"
+            params.append(evidence_id)
         with self.connection() as connection:
             rows = connection.execute(
-                "SELECT * FROM screen_evidence WHERE session_id=?"
-                + (" AND agent_id=?" if agent_id else "")
-                + " ORDER BY created_at DESC LIMIT 200",
-                (session_id, agent_id) if agent_id else (session_id,),
+                query + " ORDER BY created_at DESC LIMIT 200", params,
             ).fetchall()
             evidence_ids = [row["id"] for row in rows]
             frames_map = self._frames_by_evidence_with_conn(connection, evidence_ids)

@@ -15,6 +15,7 @@ import {
   refreshToken as refreshApi,
 } from './authApi';
 import { getTokenRemainingMs, isTokenExpired, parseTokenPayload } from './token';
+import { normalizeError } from '@/src/shared/api/errors';
 import { disconnectRealtime, reconnectRealtime } from '@/src/shared/api/realtime';
 
 const TOKEN_KEY = 'eecp_access_token';
@@ -77,14 +78,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [clearRefreshTimer]);
 
   const scheduleRefresh = useCallback(
-    (token: string) => {
+    (token: string, retryDelayMs = 0) => {
       clearRefreshTimer();
       const remainingMs = getTokenRemainingMs(token);
-      if (remainingMs <= 0) return;
+      if (remainingMs <= 0) {
+        clearSessionState();
+        return;
+      }
       // Refresh 5 minutes before expiry (or at 80% lifetime for short-lived tokens).
       const leadMs = Math.min(5 * 60 * 1000, Math.floor(remainingMs * 0.2));
-      const delayMs = Math.max(5000, remainingMs - leadMs);
+      const delayMs = retryDelayMs ? Math.min(retryDelayMs, remainingMs) : remainingMs - leadMs;
       refreshTimerRef.current = window.setTimeout(async () => {
+        if (sessionStorage.getItem(TOKEN_KEY) !== token) return;
+        const timeBeforeExpiry = getTokenRemainingMs(token);
+        if (timeBeforeExpiry <= 0) {
+          clearSessionState();
+          return;
+        }
+        refreshTimerRef.current = window.setTimeout(() => {
+          if (sessionStorage.getItem(TOKEN_KEY) === token) clearSessionState();
+        }, timeBeforeExpiry);
         try {
           const refreshed = await refreshApi();
           if (sessionStorage.getItem(TOKEN_KEY) !== token) return;
@@ -92,8 +105,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUser(refreshed.user);
           reconnectRealtime();
           scheduleRefresh(refreshed.access_token);
-        } catch {
-          if (sessionStorage.getItem(TOKEN_KEY) === token) clearSessionState();
+        } catch (error) {
+          if (sessionStorage.getItem(TOKEN_KEY) !== token) return;
+          const { statusCode } = normalizeError(error);
+          if (statusCode === 0 || statusCode === 408 || statusCode === 429 || statusCode >= 500) {
+            scheduleRefresh(token, Math.min(retryDelayMs ? retryDelayMs * 2 : 1000, 30_000));
+          } else {
+            clearSessionState();
+          }
         }
       }, delayMs);
     },

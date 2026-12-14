@@ -20,7 +20,7 @@ from app.application.dtos.policies import AcknowledgeCommandInput
 from app.application.security import Permission
 from app.domain.entities.gateway import GatewayStatus
 from app.domain.entities.operations import Command as DomainCommand
-from app.domain.exceptions.errors import DomainError
+from app.domain.exceptions.errors import ConcurrencyError, DomainError
 from app.domain.value_objects.enums import SessionState, Severity
 from app.infrastructure.security import MachineCredentialRegistry
 from app.presentation.api.deps import authorize, deny_scope, scoped_resources
@@ -169,6 +169,9 @@ async def gateway_uplink(websocket: WebSocket, gateway_id: str) -> None:
         )
         await registry.connect(gateway_id, websocket)
         connected = True
+        await asyncio.to_thread(
+            container.pipeline_service.retry_gateway_restore, gateway_id, gateway_id
+        )
 
         while True:
             try:
@@ -190,7 +193,11 @@ async def gateway_uplink(websocket: WebSocket, gateway_id: str) -> None:
                 await websocket.send_text(
                     _error_envelope(gateway_id, "invalid Protocol v2 message").to_json()
                 )
-            await _route_pending_commands(gateway_id, container, registry)
+            try:
+                await _route_pending_commands(gateway_id, container, registry)
+            except ConcurrencyError:
+                # An acknowledgement or policy update won the race. Poll again with fresh state.
+                continue
     except (ValidationError, ValueError):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
     except WebSocketDisconnect:
@@ -264,7 +271,7 @@ async def _handle_gateway_message(
 
     if envelope.message_type == GatewayMessageType.AGENT_HELLO:
         hello = AgentHello.model_validate(envelope.payload)
-        if envelope.source_id != hello.agent_id:
+        if envelope.source_id != hello.agent_id or hello.agent_id == gateway_id:
             raise ValueError("agent identity mismatch")
         container.register_agent(
             RegisterAgentInput(
@@ -276,6 +283,9 @@ async def _handle_gateway_message(
         )
         container.bind_agent_to_gateway(
             BindAgentToGatewayInput(hello.agent_id, gateway_id)
+        )
+        await asyncio.to_thread(
+            container.pipeline_service.retry_gateway_restore, gateway_id, hello.agent_id
         )
         if realtime_hub is not None:
             await realtime_hub.publish_change(method="POST", path="/api/v1/agents")
@@ -309,9 +319,13 @@ async def _handle_gateway_message(
             await realtime_hub.publish_change(method="POST", path="/api/v1/commands")
         return
 
-    binding = container.resolve_gateway_for_agent(envelope.source_id)
-    if binding is None or binding.gateway_id != gateway_id:
-        raise ValueError("agent is not bound to this gateway")
+    gateway_ack = (
+        envelope.message_type == GatewayMessageType.ACK and envelope.source_id == gateway_id
+    )
+    if not gateway_ack:
+        binding = container.resolve_gateway_for_agent(envelope.source_id)
+        if binding is None or binding.gateway_id != gateway_id:
+            raise ValueError("agent is not bound to this gateway")
 
     if envelope.message_type == GatewayMessageType.PRESENCE:
         presence = Presence.model_validate(envelope.payload)
@@ -346,6 +360,10 @@ async def _handle_gateway_message(
         ack = Ack.model_validate(envelope.payload)
         if envelope.correlation_id != ack.correlation_id:
             raise ValueError("ACK correlation does not match envelope")
+        if gateway_ack and (
+            envelope.target_id != "backend" or ack.correlation_id != ack.command_id
+        ):
+            raise ValueError("Gateway acknowledgement does not match the command")
         container.acknowledge_command(
             AcknowledgeCommandInput(
                 command_id=ack.command_id,
@@ -353,6 +371,7 @@ async def _handle_gateway_message(
                 policy_hash=ack.applied_hash,
                 error=ack.error_message,
                 actor=envelope.source_id,
+                gateway_id=gateway_id,
             )
         )
         if realtime_hub is not None:
@@ -487,15 +506,19 @@ def _agent_session_state(container, agent_id: str) -> AgentSessionState:
 
 
 async def _route_pending_commands(gateway_id: str, container, registry) -> None:
-    for binding in container.list_agents_for_gateway(gateway_id):
-        for domain_command in container.get_pending_commands(binding.agent_id):
+    targets = [gateway_id]
+    targets.extend(binding.agent_id for binding in container.list_agents_for_gateway(gateway_id))
+    for target_id in dict.fromkeys(targets):
+        for domain_command in container.get_pending_commands(
+            target_id, gateway_recipient=target_id == gateway_id
+        ):
             command = _to_contract_command(domain_command)
             envelope = GatewayEnvelope(
                 protocol_version=2,
                 message_type=GatewayMessageType.COMMAND,
                 message_id=f"msg_{command.command_id}",
                 correlation_id=command.correlation_id,
-                source_id=gateway_id,
+                source_id="backend" if target_id == gateway_id else gateway_id,
                 target_id=command.target_id,
                 payload=command.model_dump(mode="json", exclude_none=True),
             )

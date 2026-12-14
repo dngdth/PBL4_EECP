@@ -135,7 +135,8 @@ class RecordGatewayDeliveryFailure:
             command.error = reason
             # Keep the existing next_retry_at, attempt limit and deadline. An
             # offline transport is not an execution ACK or a policy failure.
-            uow.commands.save(command)
+            if not uow.commands.save_if_active(command):
+                return uow.commands.get(command.id)
             uow.audits.append(
                 command.session_id,
                 actor=data.gateway_id,

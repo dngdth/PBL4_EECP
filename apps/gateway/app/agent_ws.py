@@ -35,7 +35,7 @@ async def agent_websocket(websocket: WebSocket) -> None:
         if first.message_type != GatewayMessageType.AGENT_HELLO:
             raise ValueError("first Agent message must be AGENT_HELLO")
         hello = AgentHello.model_validate(first.payload)
-        if first.source_id != hello.agent_id:
+        if first.source_id != hello.agent_id or hello.agent_id == state.settings.gateway_id:
             raise ValueError("Agent hello identity mismatch")
         if state.settings.agent_credentials_json:
             records = json.loads(state.settings.agent_credentials_json)

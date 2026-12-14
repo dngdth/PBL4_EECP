@@ -144,3 +144,37 @@ test('handles corrupted checks and non-array allowed_processes safely without cr
   assert.ok(Array.isArray(session.policy?.allowed_processes));
   assert.deepEqual(session.policy?.allowed_processes, ['exam-browser.exe']);
 });
+
+test('distinguishes workstation connectivity, policy acknowledgement, and preflight', () => {
+  const session = normalizeSession({
+    id: 'SES-READINESS',
+    status: 'RUNNING',
+    agents: [
+      { id: 'OFFLINE', status: 'ONLINE', presence_health: 'OFFLINE', policy_status: 'APPLIED' },
+      { id: 'STALE', status: 'OFFLINE', presence_health: 'ONLINE', policy_status: 'APPLIED' },
+      { id: 'FAILED', status: 'ONLINE', policy_status: 'APPLIED' },
+      { id: 'WARNING', status: 'ONLINE', policy_status: 'APPLIED' },
+      { id: 'PENDING', status: 'ONLINE', policy_status: 'PENDING' },
+      { id: 'READY', status: 'ONLINE', policy_status: 'APPLIED' },
+    ],
+    workstations: {
+      OFFLINE: { readiness: 'READY' },
+      STALE: { readiness: 'READY' },
+      FAILED: { readiness: 'FAILED' },
+      WARNING: { readiness: 'WARNING' },
+      PENDING: { readiness: 'UNKNOWN' },
+      READY: { readiness: 'UNKNOWN' },
+    },
+  });
+  assert.deepEqual(
+    session.workstations.map(({ status, preflight_status }) => [status, preflight_status]),
+    [
+      ['OFFLINE', 'PASSED'],
+      ['OFFLINE', 'PASSED'],
+      ['FAILED', 'FAILED'],
+      ['WARNING', 'WARNING'],
+      ['PENDING', 'PENDING'],
+      ['READY', 'PENDING'],
+    ],
+  );
+});

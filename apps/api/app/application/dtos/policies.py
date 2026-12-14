@@ -10,6 +10,7 @@ class AcknowledgeCommandInput:
     error: str | None = None
     actor: str = "agent"
     auto_deliver: bool = False
+    gateway_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -21,7 +21,7 @@ from app.domain.value_objects.enums import (
     IncidentStatus,
     Severity,
 )
-from app.domain.value_objects.primitives import canonical_json, utc_now
+from app.domain.value_objects.primitives import assume_utc, canonical_json, utc_now
 from app.infrastructure.persistence.database import SqliteDatabase
 
 
@@ -224,6 +224,12 @@ class SqliteSessionRepository:
     def __init__(self, connection: sqlite3.Connection):
         self._connection = connection
 
+    def lock_for_workstation_assignment(self) -> None:
+        # SQLite's unit of work already holds BEGIN IMMEDIATE.
+        lock_assignments = getattr(self._connection, "lock_session_assignments", None)
+        if lock_assignments is not None:
+            lock_assignments()
+
     def add(self, session: ExamSession) -> None:
         self._connection.execute(
             "INSERT INTO exam_sessions(id, payload, version) VALUES (?, ?, ?)",
@@ -343,13 +349,21 @@ class SqliteCommandRepository:
         return self._from_row(row)
 
     def save(self, command: Command) -> None:
+        if not self._update(command, active_only=False):
+            raise EntityNotFoundError(f"command not found: {command.id}")
+
+    def save_if_active(self, command: Command) -> bool:
+        return self._update(command, active_only=True)
+
+    def _update(self, command: Command, *, active_only: bool) -> bool:
+        condition = " AND status IN ('PENDING', 'DELIVERED')" if active_only else ""
         cursor = self._connection.execute(
             """
             UPDATE commands
                SET status = ?, acknowledged_at = ?, error = ?, attempt_count = ?,
                    last_attempt_at = ?, next_retry_at = ?, expires_at = ?
              WHERE id = ?
-            """,
+            """ + condition,
             (
                 command.status.value,
                 _iso(command.acknowledged_at),
@@ -361,8 +375,7 @@ class SqliteCommandRepository:
                 command.id,
             ),
         )
-        if cursor.rowcount != 1:
-            raise EntityNotFoundError(f"command not found: {command.id}")
+        return cursor.rowcount == 1
 
     def available_for_target(self, target_id: str, at: datetime) -> list[Command]:
         rows = self._connection.execute(
@@ -385,31 +398,17 @@ class SqliteCommandRepository:
         return [self._from_row(row) for row in rows]
 
     def list_for_target(
-        self, target_id: str, *, active_only: bool = True
+        self, target_id: str, *, active_only: bool = True, command_type: CommandType | None = None
     ) -> list[Command]:
+        query = "SELECT * FROM commands WHERE target_id = ?"
+        params = [target_id]
         if active_only:
-            rows = self._connection.execute(
-                """
-                SELECT * FROM commands
-                 WHERE target_id = ?
-                   AND status IN (?, ?)
-                 ORDER BY created_at, id
-                """,
-                (
-                    target_id,
-                    CommandStatus.PENDING.value,
-                    CommandStatus.DELIVERED.value,
-                ),
-            ).fetchall()
-        else:
-            rows = self._connection.execute(
-                """
-                SELECT * FROM commands
-                 WHERE target_id = ?
-                 ORDER BY created_at, id
-                """,
-                (target_id,),
-            ).fetchall()
+            query += " AND status IN (?, ?)"
+            params.extend([CommandStatus.PENDING.value, CommandStatus.DELIVERED.value])
+        if command_type is not None:
+            query += " AND type = ?"
+            params.append(command_type.value)
+        rows = self._connection.execute(query + " ORDER BY created_at, id", params).fetchall()
         return [self._from_row(row) for row in rows]
 
     @staticmethod
@@ -561,19 +560,7 @@ class SqliteTelemetryRepository:
         ).fetchone()
         if row is None:
             return None
-        return TelemetryEvent(
-            id=row["id"],
-            session_id=row["session_id"],
-            workstation_id=row["workstation_id"],
-            event_type=row["event_type"],
-            severity=Severity(row["severity"]),
-            category=row["category"],
-            action=row["action"],
-            destination=row["destination"],
-            correlation_id=row["correlation_id"],
-            payload=json.loads(row["payload"]),
-            occurred_at=datetime.fromisoformat(row["occurred_at"]),
-        )
+        return self._from_row(row)
 
     def list_for_session(self, session_id: str) -> list[TelemetryEvent]:
         rows = self._connection.execute(
@@ -613,7 +600,7 @@ class SqliteTelemetryRepository:
             destination=row["destination"],
             correlation_id=row["correlation_id"],
             payload=json.loads(row["payload"]),
-            occurred_at=datetime.fromisoformat(row["occurred_at"]),
+            occurred_at=assume_utc(datetime.fromisoformat(row["occurred_at"])),
         )
 
 
@@ -691,6 +678,10 @@ class SqliteAuditRepository:
     def append(
         self, session_id: str | None, actor: str, action: str, target: str, details: dict
     ) -> AuditEvent:
+        # Hold the scope lock through commit so the next writer reads this entry.
+        lock_scope = getattr(self._connection, "lock_audit_scope", None)
+        if lock_scope is not None:
+            lock_scope(session_id)
         previous = self._last_for_scope(session_id)
         previous_hash = previous["chain_hash"] if previous else self.GENESIS_HASH
         occurred_at = utc_now()

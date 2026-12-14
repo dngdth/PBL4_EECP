@@ -45,7 +45,7 @@ export const CompletedSummaryCard: React.FC<CompletedSummaryCardProps> = ({
         <div className="flex items-center gap-3 sm:gap-4 text-xs font-sans border-t sm:border-t-0 pt-2.5 sm:pt-0 border-border-subtle shrink-0">
           <div className="flex items-center gap-1.5 text-text-muted">
             <Clock className="w-3.5 h-3.5 text-primary" />
-            <span>Kết thúc lúc: <strong className="text-text font-mono">{formatDateTime(session.updated_at)}</strong></span>
+            <span>Kết thúc lúc: <strong className="text-text font-mono">{formatDateTime(session.finished_at || session.updated_at)}</strong></span>
           </div>
 
           <div className="flex items-center gap-1.5 text-text-muted">
@@ -57,7 +57,7 @@ export const CompletedSummaryCard: React.FC<CompletedSummaryCardProps> = ({
             <ShieldCheck className="w-3.5 h-3.5 text-primary" />
             <span>Chính sách: <strong className="text-text font-mono">{restorationComplete ? 'Đã hoàn nguyên' : 'Chờ hoàn nguyên'}</strong></span>
           </div>
-          {!restorationComplete && !session.gateway_id && onRetryRestore && (
+          {!restorationComplete && onRetryRestore && (
             <Button size="sm" variant="outline" onClick={onRetryRestore} isLoading={isRetrying}>
               Thử lại khôi phục
             </Button>

@@ -9,7 +9,7 @@ import {
 /**
  * Maps an AssignedAgentView from Backend management API into a Workstation entity for UI.
  */
-function mapAgentToWorkstation(agent: any, sessionWorkstation?: any): Workstation {
+function mapAgentToWorkstation(agent: any, sessionWorkstation: any, hasGateway: boolean): Workstation {
   if (!agent) {
     return {
       id: 'unknown',
@@ -21,18 +21,29 @@ function mapAgentToWorkstation(agent: any, sessionWorkstation?: any): Workstatio
     };
   }
 
-  const isOnline = agent.presence_health ? agent.presence_health === 'ONLINE' : agent.status === 'ONLINE';
-  const isFailed = agent.policy_status === 'FAILED';
-
-  const status: Workstation['status'] = isFailed ? 'FAILED' : isOnline ? 'READY' : 'PENDING';
+  const presence = agent.presence_health || agent.status;
+  const isOffline = presence === 'OFFLINE' || (agent.status === 'OFFLINE' && presence !== 'DEGRADED');
   const readiness = sessionWorkstation?.readiness;
-  const preflight_status: Workstation['preflight_status'] = isFailed || readiness === 'FAILED'
+  const isFailed = agent.policy_status === 'FAILED' || readiness === 'FAILED';
+  const isPolicyPending = agent.policy_status === 'PENDING';
+  const isPolicyApplied = agent.policy_status === 'APPLIED' || sessionWorkstation?.policy_compliant === true;
+  const preflight_status: Workstation['preflight_status'] = isFailed
     ? 'FAILED'
     : readiness === 'READY'
       ? 'PASSED'
       : readiness === 'WARNING'
         ? 'WARNING'
         : 'PENDING';
+  let status: Workstation['status'] = 'PENDING';
+  if (isOffline) {
+    status = 'OFFLINE';
+  } else if (isFailed) {
+    status = 'FAILED';
+  } else if (presence === 'DEGRADED' || readiness === 'WARNING') {
+    status = 'WARNING';
+  } else if (presence === 'ONLINE' && !isPolicyPending && (readiness === 'READY' || (!hasGateway && isPolicyApplied))) {
+    status = 'READY';
+  }
   const checks = Array.isArray(sessionWorkstation?.preflight_checks)
     ? sessionWorkstation.preflight_checks
     : [];
@@ -84,7 +95,7 @@ function mapLegacyWorkstations(workstationsDict: Record<string, any>): Workstati
     return {
       id: wsId,
       ip: 'unknown',
-      status: readiness === 'READY' ? 'READY' : readiness === 'WARNING' ? 'WARNING' : readiness === 'PENDING' ? 'PENDING' : 'FAILED',
+      status: readiness === 'READY' ? 'READY' : readiness === 'WARNING' ? 'WARNING' : readiness === 'FAILED' ? 'FAILED' : 'PENDING',
       preflight_status: checks.length ? (passedAll ? 'PASSED' : 'FAILED') : (readiness === 'READY' ? 'PASSED' : readiness === 'WARNING' ? 'WARNING' : readiness === 'FAILED' ? 'FAILED' : 'PENDING'),
       last_heartbeat: '',
       agent_version: 'unknown',
@@ -139,6 +150,7 @@ function mapPolicy(rawPolicy: any): PolicyConfig | undefined {
     allowed_processes: allowedProcesses,
     denied_processes: deniedProcesses,
     deployed_at: rawPolicy.deployed_at,
+    rules: rawPolicy.rules && typeof rawPolicy.rules === 'object' ? rawPolicy.rules : undefined,
   };
 }
 
@@ -240,7 +252,7 @@ export function normalizeSession(raw: any): ExamSession {
     workstations = raw.agents
       .filter((agent: any) => agent && typeof agent === 'object')
       .map((agent: any) =>
-        mapAgentToWorkstation(agent, agent.id ? raw.workstations?.[agent.id] : undefined)
+        mapAgentToWorkstation(agent, agent.id ? raw.workstations?.[agent.id] : undefined, Boolean(raw.gateway_id))
       );
   } else if (Array.isArray(raw.workstations)) {
     workstations = raw.workstations.filter((w: any) => w && typeof w === 'object');
@@ -269,5 +281,6 @@ export function normalizeSession(raw: any): ExamSession {
     security_events: Array.isArray(raw.security_events) ? raw.security_events : [],
     created_at: raw.created_at || '',
     updated_at: raw.updated_at || '',
+    finished_at: raw.finished_at || undefined,
   };
 }

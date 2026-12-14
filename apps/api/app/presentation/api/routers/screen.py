@@ -87,11 +87,18 @@ def _audit_list_throttled(
 
 
 @router.get("/api/v1/sessions/{session_id}/screen/evidence")
-def list_evidence(session_id: str, request: Request, agent_id: str | None = None) -> list:
+def list_evidence(
+    session_id: str,
+    request: Request,
+    agent_id: str | None = None,
+    evidence_id: str | None = None,
+) -> list:
     authorize(request, Permission.VIEW_INCIDENT, session_id=session_id)
     session = session_for(request, session_id, agent_id)
     _audit_list_throttled(request, session_id, agent_id or session_id)
-    values = request.app.state.screen_store.list_evidence(session_id, agent_id)
+    values = request.app.state.screen_store.list_evidence(
+        session_id, agent_id, evidence_id=evidence_id
+    )
     if values:
         by_id = {value["id"]: value for value in values}
         for value in values:

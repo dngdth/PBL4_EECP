@@ -59,4 +59,5 @@ export interface PolicyConfig {
   allowed_processes: string[];
   denied_processes?: string[];
   deployed_at?: string;
+  rules?: PolicyRules;
 }

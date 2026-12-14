@@ -9,6 +9,7 @@ import {
   UserAccount,
 } from '@/src/features/auth';
 import {
+  finishSession,
   getSession,
   updateSessionStatus,
   SessionHeader,
@@ -35,6 +36,10 @@ import { Button } from '@/src/shared/ui/button';
 
 export const SessionDetailPage: React.FC = () => {
   const { sessionId } = useParams<{ sessionId: string }>();
+  return <React.Fragment key={sessionId}><SessionDetails sessionId={sessionId} /></React.Fragment>;
+};
+
+const SessionDetails: React.FC<{ sessionId?: string }> = ({ sessionId }) => {
   const { isAdmin } = useAuth();
 
   const [session, setSession] = useState<ExamSession | null>(null);
@@ -142,7 +147,7 @@ export const SessionDetailPage: React.FC = () => {
     setIsTransitioning(true);
     setActionError(null);
     try {
-      const result = await updateSessionStatus(session.id, 'FINISHED');
+      const result = await finishSession(session);
       handleSessionUpdated(result.session);
     } catch (err: any) {
       setActionError(err.message || 'Không thể gửi lại lệnh khôi phục.');
@@ -212,6 +217,11 @@ export const SessionDetailPage: React.FC = () => {
   const isCompleted =
     session.status === 'FINISHED' ||
     session.status === 'NORMAL';
+  const isRestoring = session.status === 'RESTORING';
+  const canFinish = session.gateway_id ? session.status === 'RUNNING' : !isCompleted && !isRestoring;
+  const canDeploy = session.gateway_id
+    ? session.status === 'CREATED' || session.status === 'DEGRADED'
+    : session.status === 'CREATED' || session.status === 'READY';
 
   return (
     <div className="flex flex-col min-h-full w-full overflow-x-hidden">
@@ -223,7 +233,7 @@ export const SessionDetailPage: React.FC = () => {
         onOpenDeployModal={() => setIsDeployModalOpen(true)}
         onMarkReady={handleMarkReady}
         onForceStart={() => setIsForceStartOpen(true)}
-        onFinishExam={() => setIsFinishModalOpen(true)}
+        onFinishExam={canFinish ? () => setIsFinishModalOpen(true) : undefined}
         onOpenInterveneModal={() => setIsInterveneModalOpen(true)}
         isStarting={isTransitioning}
       />
@@ -244,10 +254,10 @@ export const SessionDetailPage: React.FC = () => {
         </section>
 
         {/* Completed Summary Banner */}
-        {isCompleted && (
+        {(isCompleted || isRestoring) && (
           <CompletedSummaryCard
             session={session}
-            onRetryRestore={handleRetryRestore}
+            onRetryRestore={isRestoring || (!session.gateway_id && session.status === 'FINISHED') ? handleRetryRestore : undefined}
             isRetrying={isTransitioning}
           />
         )}
@@ -316,7 +326,7 @@ export const SessionDetailPage: React.FC = () => {
               gatewayPolicyHash={session.gateway_policy_hash}
               workstations={session.workstations}
               onDeployClick={() => setIsDeployModalOpen(true)}
-              canDeploy={session.status !== 'RUNNING' && !isCompleted}
+              canDeploy={canDeploy}
             />
 
             {/* 3. Hoạt động gần đây */}
@@ -358,7 +368,7 @@ export const SessionDetailPage: React.FC = () => {
               gatewayPolicyHash={session.gateway_policy_hash}
               workstations={session.workstations}
               onDeployClick={() => setIsDeployModalOpen(true)}
-              canDeploy={session.status !== 'RUNNING' && !isCompleted}
+              canDeploy={canDeploy}
             />
           </section>
 

@@ -33,11 +33,11 @@ export const DeployPolicyModal: React.FC<DeployPolicyModalProps> = ({
     session.policy?.usb_storage_blocked ?? true
   );
   const [deniedProcesses, setDeniedProcesses] = useState<string>(
-    session.policy?.denied_processes?.join(', ') ||
+    session.policy?.denied_processes?.join(', ') ??
       'chatgpt.exe, anydesk.exe, teamviewer.exe, ultraviewer.exe'
   );
   const [allowedProcesses, setAllowedProcesses] = useState<string>(
-    session.policy?.allowed_processes?.join(', ') || 'exam-browser.exe'
+    session.policy?.allowed_processes?.join(', ') ?? 'exam-browser.exe'
   );
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -64,8 +64,8 @@ export const DeployPolicyModal: React.FC<DeployPolicyModalProps> = ({
       return clean.endsWith('.exe') ? clean : `${clean}.exe`;
     };
 
-    const normAllowed = Array.from(new Set(allowed.map(normalizeApp).filter(Boolean)));
-    const normDenied = Array.from(new Set(denied.map(normalizeApp).filter(Boolean)));
+    const normAllowed = Array.from(new Set<string>(allowed.map(normalizeApp).filter(Boolean)));
+    const normDenied = Array.from(new Set<string>(denied.map(normalizeApp).filter(Boolean)));
 
     if (blockProhibitedApps) {
       const allowedSet = new Set(normAllowed);
@@ -80,13 +80,18 @@ export const DeployPolicyModal: React.FC<DeployPolicyModalProps> = ({
     }
 
     try {
+      const { block: categories, blocked_categories: legacyCategories, ...network } = session.policy?.rules?.network || {};
+      const currentCategories = categories || legacyCategories;
+      const blockedCategories = currentCategories?.length
+        ? currentCategories
+        : ['generative_ai', 'social_network', 'vpn_proxy'];
       const res = await deployPolicy(session.id, {
         policy_name: policyName,
-        strict_mode: blockProhibitedApps,
-        network_lockdown: networkBlock,
-        usb_storage_blocked: usbBlocked,
-        allowed_processes: allowed,
-        denied_processes: denied,
+        rules: {
+          applications: { allow: normAllowed, deny: blockProhibitedApps ? normDenied : [] },
+          network: { ...network, block: networkBlock ? blockedCategories : [] },
+          devices: { usb: usbBlocked ? 'deny' : 'allow' },
+        },
       });
 
       onSuccess(res.session);

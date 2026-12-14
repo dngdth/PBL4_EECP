@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -131,7 +132,7 @@ class EventBuffer:
             raise EventBufferError(f"Gateway event buffer storage error: {exc}") from exc
 
     def due(self, now: datetime, limit: int) -> tuple[BufferedEvent, ...]:
-        with self._lock, closing(self._connect()) as connection:
+        with self._storage() as connection:
             rows = connection.execute(
                 """
                 SELECT * FROM gateway_events
@@ -144,7 +145,7 @@ class EventBuffer:
         return tuple(self._from_row(row) for row in rows)
 
     def mark_in_flight(self, event_id: str, next_attempt_at: datetime) -> None:
-        with self._lock, closing(self._connect()) as connection:
+        with self._storage() as connection:
             connection.execute(
                 """
                 UPDATE gateway_events
@@ -157,7 +158,7 @@ class EventBuffer:
             connection.commit()
 
     def schedule_retry(self, event_id: str, next_attempt_at: datetime, error: str) -> None:
-        with self._lock, closing(self._connect()) as connection:
+        with self._storage() as connection:
             connection.execute(
                 """
                 UPDATE gateway_events
@@ -170,14 +171,14 @@ class EventBuffer:
             connection.commit()
 
     def complete(self, event_id: str, at: datetime) -> None:
-        with self._lock, closing(self._connect()) as connection:
+        with self._storage() as connection:
             connection.execute("DELETE FROM gateway_events WHERE event_id = ?", (event_id,))
             self._set_meta(connection, "last_flush_success_at", at.isoformat())
             self._set_meta(connection, "last_flush_error", None)
             connection.commit()
 
     def mark_terminal(self, event_id: str, error: str) -> None:
-        with self._lock, closing(self._connect()) as connection:
+        with self._storage() as connection:
             connection.execute(
                 """
                 UPDATE gateway_events
@@ -238,9 +239,21 @@ class EventBuffer:
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode = WAL")
-        connection.execute("PRAGMA busy_timeout = 5000")
+        try:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("PRAGMA busy_timeout = 5000")
+        except sqlite3.Error:
+            connection.close()
+            raise
         return connection
+
+    @contextmanager
+    def _storage(self) -> Iterator[sqlite3.Connection]:
+        try:
+            with self._lock, closing(self._connect()) as connection:
+                yield connection
+        except sqlite3.Error as exc:
+            raise EventBufferError(f"Gateway event buffer storage error: {exc}") from exc
 
     @staticmethod
     def _set_meta(connection: sqlite3.Connection, key: str, value: str | None) -> None:

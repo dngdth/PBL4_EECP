@@ -19,7 +19,7 @@ from app.domain.exceptions.errors import (
 )
 from app.domain.interfaces.unit_of_work import UnitOfWork, UnitOfWorkFactory
 from app.domain.services.policy_profiles import PolicyProfileDefinition
-from app.domain.value_objects.enums import CommandStatus, CommandType
+from app.domain.value_objects.enums import CommandStatus, CommandType, SessionState
 from app.domain.value_objects.primitives import utc_now
 
 Clock = Callable[[], datetime]
@@ -109,19 +109,24 @@ class GetPendingCommands:
         self._uow_factory = uow_factory
         self._clock = clock
 
-    def __call__(self, target_id: str) -> list[Command]:
+    def __call__(self, target_id: str, *, gateway_recipient: bool | None = None) -> list[Command]:
         at = self._clock()
         delivered: list[Command] = []
         with self._uow_factory() as uow:
             commands = uow.commands.available_for_target(target_id.strip(), at)
             for command in commands:
+                session = None
+                if gateway_recipient is not None:
+                    session = uow.sessions.get(command.session_id)
+                    if (session.gateway_id == command.target_id) != gateway_recipient:
+                        continue
                 if command.should_timeout(at):
                     command.time_out()
-                    _record_timeout(uow, command)
+                    _record_timeout(uow, command, session)
                 else:
                     command.deliver(at)
-                    uow.commands.save(command)
-                    delivered.append(command)
+                    if uow.commands.save_if_active(command):
+                        delivered.append(command)
             uow.commit()
         return delivered
 
@@ -160,6 +165,16 @@ class AcknowledgeCommand:
                     "command is not awaiting acknowledgement"
                 )
             session = uow.sessions.get(command.session_id)
+            if data.gateway_id is not None:
+                gateway_recipient = session.gateway_id == command.target_id
+                if gateway_recipient != (data.gateway_id == data.actor):
+                    raise PolicyValidationError("command acknowledgement has the wrong sender role")
+                if gateway_recipient and command.type not in {
+                    CommandType.APPLY_POLICY, CommandType.RESTORE_BASELINE,
+                }:
+                    raise PolicyValidationError("Gateway cannot acknowledge this command type")
+            if command.type == CommandType.APPLY_POLICY and _policy_is_superseded(session, command):
+                raise InvalidStateTransitionError("command policy was superseded")
             if command.is_expired(at):
                 command.time_out()
                 _record_timeout(uow, command, session)
@@ -252,13 +267,18 @@ def _record_timeout(
     session: ExamSession | None = None,
 ) -> None:
     current_session = session or uow.sessions.get(command.session_id)
-    if command.type == CommandType.APPLY_POLICY:
+    if command.type == CommandType.APPLY_POLICY and not _policy_is_superseded(
+        current_session, command
+    ):
         if current_session.gateway_id is None:
-            current_session.record_management_policy_failure(command.target_id)
-        else:
+            if current_session.state == SessionState.CREATED:
+                current_session.record_management_policy_failure(command.target_id)
+                uow.sessions.save(current_session)
+        elif current_session.state in {SessionState.DEPLOYING, SessionState.DEGRADED}:
             current_session.record_policy_failure(command.target_id)
-        uow.sessions.save(current_session)
-    uow.commands.save(command)
+            uow.sessions.save(current_session)
+    if not uow.commands.save_if_active(command):
+        return
     uow.audits.append(
         current_session.id,
         actor="control-server",
@@ -269,6 +289,13 @@ def _record_timeout(
             "type": command.type,
             "attempt_count": command.attempt_count,
         },
+    )
+
+
+def _policy_is_superseded(session: ExamSession, command: Command) -> bool:
+    return (
+        session.policy is not None
+        and command.payload.get("policy_hash") != session.policy.policy_hash
     )
 
 

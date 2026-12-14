@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/src/shared/api/client';
 import { useRealtimeRefresh } from '@/src/shared/api/realtime';
 import { frameTimeOffset, frameTimingLabel } from './screen-evidence-time';
@@ -85,60 +85,99 @@ function EvidenceImage({ frame }: { frame: Frame }) {
   </div>;
 }
 
-export function ScreenEvidencePanel({
-  sessionId, agentId, agentIds = [], evidenceId, allowCapture = true,
-}: {
+interface ScreenEvidencePanelProps {
   sessionId: string;
   agentId?: string;
   agentIds?: string[];
   evidenceId?: string;
   allowCapture?: boolean;
-}) {
-  const [agent, setAgent] = useState(agentId || '');
+}
+
+export function ScreenEvidencePanel({
+  sessionId, agentId, agentIds = [], evidenceId, allowCapture = true,
+}: ScreenEvidencePanelProps) {
+  const scope = JSON.stringify([sessionId, agentId, evidenceId]);
+  const [filter, setFilter] = useState<{ scope: string; agent: string }>();
+  const agent = agentId || (filter?.scope === scope ? filter.agent : '');
+  return <section className="border border-border rounded p-3 space-y-3 bg-surface">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-semibold text-sm">Ảnh màn hình và bằng chứng</h3>
+      {!agentId && agentIds.length > 0 && <label className="text-xs block">
+        Máy cần chụp{' '}
+        <select value={agent} className="border border-border rounded p-1 bg-surface"
+          onChange={event => setFilter({ scope, agent: event.target.value })}>
+          <option value="">Tất cả máy</option>
+          {agentIds.map(id => <option key={id} value={id}>{id}</option>)}
+        </select>
+      </label>}
+    </div>
+    <p className="text-xs text-text-muted">Ảnh được chụp tại thời điểm ghi bên dưới. Không phải video trực tiếp.</p>
+    <div className="space-y-3" key={JSON.stringify([sessionId, agent, evidenceId])}>
+      <ScreenEvidenceView
+        sessionId={sessionId}
+        agent={agent}
+        evidenceId={evidenceId}
+        allowCapture={allowCapture}
+      />
+    </div>
+  </section>;
+}
+
+function ScreenEvidenceView({
+  sessionId, evidenceId, allowCapture, agent,
+}: Pick<ScreenEvidencePanelProps, 'sessionId' | 'evidenceId' | 'allowCapture'> & { agent: string }) {
   const [items, setItems] = useState<Evidence[]>([]);
   const [selectedId, setSelectedId] = useState(evidenceId || '');
   const [frameIndex, setFrameIndex] = useState(0);
   const [pending, setPending] = useState<CaptureRequest>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    setAgent(agentId || ''); setSelectedId(evidenceId || ''); setItems([]);
-    setPending(undefined); setFrameIndex(0); setError('');
-  }, [agentId, evidenceId, sessionId]);
+  const [listError, setListError] = useState('');
+  const refreshOrder = useRef({ started: 0, finished: 0 });
   const refresh = useCallback(async () => {
-    const values = await apiClient<Evidence[]>(
-      `/api/v1/sessions/${encodeURIComponent(sessionId)}/screen/evidence`,
-      { params: { agent_id: agent || undefined } },
-    );
-    setItems(evidenceId ? values.filter(value => value.id === evidenceId) : values);
+    const order = refreshOrder.current;
+    const request = ++order.started;
+    try {
+      const values = await apiClient<Evidence[]>(
+        `/api/v1/sessions/${encodeURIComponent(sessionId)}/screen/evidence`,
+        { params: { agent_id: agent || undefined, evidence_id: evidenceId } },
+      );
+      if (request < order.finished) return;
+      order.finished = request;
+      setItems(values.filter((value) => (
+        (!agent || value.agent_id === agent) && (!evidenceId || value.id === evidenceId)
+      )));
+      setListError('');
+    } catch (error: any) {
+      if (request < order.finished) return;
+      order.finished = request;
+      setListError(error.message);
+    }
   }, [sessionId, agent, evidenceId]);
   useEffect(() => {
-    let active = true;
-    const update = async () => {
-      try { if (active) await refresh(); }
-      catch (error: any) { if (active) setError(error.message); }
-    };
-    update();
-    const timer = window.setInterval(update, 20000);
-    return () => { active = false; window.clearInterval(timer); };
+    refresh();
+    const timer = window.setInterval(refresh, 20000);
+    return () => window.clearInterval(timer);
   }, [refresh]);
-  useRealtimeRefresh(() => {
-    refresh().catch((err: any) => setError(err.message));
-  }, ['sessions']);
+  useRealtimeRefresh(refresh, ['sessions']);
   useEffect(() => {
     if (!pending || !['capturing', 'uploading'].includes(pending.status)) return;
     let active = true;
-    const timer = window.setInterval(async () => {
+    let timer: number;
+    async function update() {
       try {
         const value = await apiClient<CaptureRequest>(`/api/v1/screen/requests/${pending.id}`);
-        if (active) {
-          setPending(value);
-          if (value.response?.evidence_id) setSelectedId(value.response.evidence_id);
-          await refresh();
-        }
+        if (!active) return;
+        setPending(value);
+        if (value.response?.evidence_id) setSelectedId(value.response.evidence_id);
+        setError('');
+        refresh();
+        if (!['capturing', 'uploading'].includes(value.status)) return;
       } catch (error: any) { if (active) setError(error.message); }
-    }, 1500);
-    return () => { active = false; window.clearInterval(timer); };
+      if (active) timer = window.setTimeout(update, 1500);
+    }
+    timer = window.setTimeout(update, 1500);
+    return () => { active = false; window.clearTimeout(timer); };
   }, [pending?.id, pending?.status, refresh]);
   const selected = items.find(value => value.id === selectedId) || items[0];
   const frame = selected?.frames[Math.min(frameIndex, Math.max(0, selected.frames.length - 1))];
@@ -155,26 +194,14 @@ export function ScreenEvidencePanel({
       );
       setPending(value);
       if (value.response?.evidence_id) setSelectedId(value.response.evidence_id);
+      refresh();
     } catch (error: any) { setError(error.message); }
     finally { setBusy(false); }
   };
   const waiting = busy || Boolean(pending && ['capturing', 'uploading'].includes(pending.status));
-  return <section className="border border-border rounded p-3 space-y-3 bg-surface">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="font-semibold text-sm">Ảnh màn hình và bằng chứng</h3>
-      <button type="button" className="text-xs text-primary underline"
-        onClick={() => refresh().catch(error => setError(error.message))}>Làm mới</button>
-    </div>
-    <p className="text-xs text-text-muted">Ảnh được chụp tại thời điểm ghi bên dưới. Không phải video trực tiếp.</p>
-    {!agentId && agentIds.length > 0 && <label className="text-xs block">
-      Máy cần chụp{' '}
-      <select value={agent} className="border border-border rounded p-1 bg-surface"
-        onChange={event => { setAgent(event.target.value); setSelectedId(''); setFrameIndex(0); }}>
-        <option value="">Tất cả máy</option>
-        {agentIds.map(id => <option key={id} value={id}>{id}</option>)}
-      </select>
-    </label>}
+  return <>
     <div className="flex flex-wrap gap-2 text-xs">
+      <button type="button" className="text-primary underline" onClick={refresh}>Làm mới</button>
       {allowCapture && <button type="button" disabled={!agent || waiting}
         className="border border-border rounded px-2 py-1 disabled:opacity-40"
         onClick={() => capture('SNAPSHOT')}>Yêu cầu ảnh hiện tại{agent && ` · ${agent}`}</button>}
@@ -186,6 +213,7 @@ export function ScreenEvidencePanel({
       labels[pending.status] || pending.status
     }{pending.response?.reason && ` · ${pending.response.reason}`}</p>}
     {error && <p role="alert" className="text-error text-xs">{error}</p>}
+    {listError && <p role="alert" className="text-error text-xs">{listError}</p>}
     {items.length > 0 ? <>
       <label className="text-xs block">Bằng chứng{' '}
         <select value={selected?.id || ''} className="border border-border rounded p-1 bg-surface max-w-full"
@@ -214,5 +242,5 @@ export function ScreenEvidencePanel({
         </label>}
       </> : <p className="text-xs text-text-muted">{labels[selected?.status || 'unavailable']}</p>}
     </> : <p className="text-xs text-text-muted">Chưa có ảnh bằng chứng được ghi nhận.</p>}
-  </section>;
+  </>;
 }

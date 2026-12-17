@@ -1,0 +1,291 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  pull_request:
+    branches:
+      - main
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_LINK_MODE: copy
+
+jobs:
+  python-lint:
+    name: Python Lint & Lock Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+
+      - name: Verify uv.lock is up to date
+        run: uv lock --check
+
+      - name: Sync workspace dependencies
+        run: uv sync --all-packages --frozen
+
+      - name: Run Ruff lint
+        run: uv run ruff check .
+
+  python-tests-linux:
+    name: Python Tests & Migrations (Linux + Postgres/Redis)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: eecp
+          POSTGRES_USER: eecp
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U eecp -d eecp"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+
+      - name: Sync workspace dependencies
+        run: uv sync --all-packages --frozen
+
+      - name: Verify PostgreSQL migrations (fresh & idempotent)
+        env:
+          DATABASE_URL: postgresql://eecp@127.0.0.1:5432/eecp
+        run: |
+          uv run --package eecp-api python -m app.infrastructure.persistence.migrate
+          uv run --package eecp-api python -m app.infrastructure.persistence.migrate
+          uv run --package eecp-api python -c "
+          import os
+          from app.infrastructure.persistence.postgres import PostgresDatabase
+
+          db = PostgresDatabase(os.environ['DATABASE_URL'])
+          try:
+              db.require_schema()
+              assert db.health(), 'PostgreSQL health check failed'
+          finally:
+              db.close()
+          print('PostgreSQL schema & health check OK')
+          "
+
+      - name: Run unit tests (Backend, Gateway, Agent, Contracts)
+        run: uv run pytest apps/api/test/unit -ra
+
+      - name: Run integration tests (Backend, Gateway WSS, Agent, PostgreSQL, Redis)
+        env:
+          EECP_TEST_POSTGRES_URL: postgresql://eecp@127.0.0.1:5432/eecp
+          EECP_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+        run: uv run pytest apps/api/test/integration -ra
+
+  agent-windows-tests:
+    name: Windows Agent & Named Pipe Tests
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+
+      - name: Sync workspace dependencies (including pywin32)
+        run: uv sync --all-packages --frozen
+
+      - name: Run unit tests on Windows (Agent, Named Pipe IPC, Gateway, Backend)
+        run: uv run pytest apps/api/test/unit -ra
+
+  web-frontend:
+    name: Frontend Type-Check & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check (tsc --noEmit)
+        run: npm run lint
+
+      - name: Production build (tsc -b && vite build)
+        run: npm run build
+
+  docker-compose-check:
+    name: Docker Compose & Image Build Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Validate Docker Compose configs with ephemeral CI environment
+        run: |
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+
+          openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout "$tmp_dir/gateway.key" \
+            -out "$tmp_dir/gateway.crt" \
+            -days 1 \
+            -subj "/CN=gateway-backend-tls" >/dev/null 2>&1
+          cp "$tmp_dir/gateway.crt" "$tmp_dir/ca.crt"
+
+          python3 - "$tmp_dir" <<'PY'
+          import hashlib
+          import json
+          import secrets
+          import sys
+          from pathlib import Path
+
+          tmp = Path(sys.argv[1])
+          gw_token = secrets.token_hex(24)
+          agt_token = secrets.token_hex(24)
+          gw_creds = json.dumps(
+              {"GW-CI": {"secret_sha256": hashlib.sha256(gw_token.encode()).hexdigest(), "revoked": False}},
+              separators=(",", ":"),
+          )
+          agt_creds = json.dumps(
+              {"AGT-CI": {"secret_sha256": hashlib.sha256(agt_token.encode()).hexdigest(), "revoked": False}},
+              separators=(",", ":"),
+          )
+
+          lines = [
+              f"EECP_POSTGRES_PASSWORD={secrets.token_hex(16)}",
+              f"EECP_AUTH_SIGNING_KEY={secrets.token_hex(32)}",
+              "EECP_EXAMINER_USERNAME=ci-examiner",
+              "EECP_EXAMINER_ROLE=ADMIN",
+              f"EECP_EXAMINER_PASSWORD_HASH='pbkdf2-sha256${secrets.token_hex(8)}${secrets.token_hex(16)}'",
+              f"EECP_GATEWAY_BOOTSTRAP_TOKEN={gw_token}",
+              f"EECP_GATEWAY_CREDENTIALS_JSON={gw_creds}",
+              f"EECP_AGENT_GATEWAY_TOKEN={agt_token}",
+              f"EECP_AGENT_CREDENTIALS_JSON={agt_creds}",
+              f"EECP_POLICY_SIGNING_KEY={secrets.token_hex(24)}",
+              f"EECP_COMMAND_SIGNING_KEY={secrets.token_hex(24)}",
+              "EECP_GATEWAY_ID=GW-CI",
+              "EECP_GATEWAY_ROOM_ID=LAB-CI",
+              "EECP_GATEWAY_BACKEND_WS_URL=wss://gateway-backend-tls:9443/api/v2/gateways/ws",
+              f"EECP_GATEWAY_TLS_CERTFILE_HOST={tmp / 'gateway.crt'}",
+              f"EECP_GATEWAY_TLS_KEYFILE_HOST={tmp / 'gateway.key'}",
+              f"EECP_GATEWAY_BACKEND_CA_FILE_HOST={tmp / 'ca.crt'}",
+          ]
+          (tmp / ".env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
+
+          docker compose --env-file "$tmp_dir/.env" -f compose.yaml config --quiet
+          docker compose --env-file "$tmp_dir/.env" -f compose.yaml -f compose.gateway-server.yaml --profile gateway config --quiet
+
+          docker run --rm \
+            --add-host api:127.0.0.1 \
+            -v "$PWD/deployment/gateway-server/backend-tls.conf:/etc/nginx/conf.d/default.conf:ro" \
+            -v "$tmp_dir/gateway.crt:/run/secrets/server.crt:ro" \
+            -v "$tmp_dir/gateway.key:/run/secrets/server.key:ro" \
+            nginx:alpine nginx -t
+
+      - name: Build Backend API & Migrate image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          load: true
+          tags: eecp-api:ci
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+      - name: Smoke-test Backend API & Migrate image
+        run: |
+          docker run --rm \
+            -e EECP_DATABASE_PATH=/tmp/ci-smoke.db \
+            -e EECP_SCREEN_STORAGE_PATH=/tmp/ci-screens \
+            eecp-api:ci python -c "
+          import app.main
+          import app.infrastructure.persistence.migrate
+          print('eecp-api image imports OK')
+          "
+
+      - name: Build Local Gateway image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/gateway/Dockerfile
+          load: true
+          tags: eecp-gateway:ci
+          cache-from: type=gha,scope=gateway
+          cache-to: type=gha,mode=max,scope=gateway
+
+      - name: Smoke-test Local Gateway image
+        run: |
+          docker run --rm eecp-gateway:ci python -c "
+          import apps.gateway.app.main
+          print('eecp-gateway image imports OK')
+          "
+
+      - name: Build Examiner Web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          load: true
+          tags: eecp-web:ci
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+      - name: Smoke-test Examiner Web Nginx config
+        run: |
+          docker run --rm --add-host api:127.0.0.1 --entrypoint nginx eecp-web:ci -t

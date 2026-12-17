@@ -5,6 +5,7 @@ from app.domain.entities.exam_session import ExamSession, PolicyDocument
 from app.domain.entities.session_workstation import SessionWorkstation
 from app.domain.exceptions.errors import InvalidStateTransitionError, PolicyValidationError
 from app.domain.value_objects.enums import SessionState
+
 from contracts.v2.policy import PolicyRules, compute_policy_hash
 
 NOW = datetime(2026, 8, 25, 8, 0, tzinfo=UTC)

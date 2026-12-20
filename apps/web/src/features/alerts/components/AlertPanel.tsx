@@ -279,7 +279,7 @@ export const AlertPanel: React.FC<AlertPanelProps> = ({
       {/* Compact Overview Bar (collapsed shows ONLY title, total, loaded scope, subtle alert if any, and actions) */}
       <div className="px-3.5 py-2.5 bg-surface-subtle/70 border-b border-border flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
-          <h3 className="font-sans font-bold text-xs uppercase tracking-wider text-text shrink-0">
+          <h3 className="font-sans font-semibold text-sm text-text shrink-0">
             Sự kiện ca thi
           </h3>
           <button
@@ -302,14 +302,6 @@ export const AlertPanel: React.FC<AlertPanelProps> = ({
             </span>
           )}
 
-          {!isExpanded && summary.failed_count > 0 && (
-            <span
-              className="text-xs font-medium text-error-dark"
-              title="Số sự kiện trong lịch sử đã tải ghi nhận xử lý không thành công"
-            >
-              · {summary.failed_count} lỗi xử lý (đã tải)
-            </span>
-          )}
           {!isExpanded && totalAnomalies > 0 && (
             <span className="text-xs font-medium text-warning-dark">
               · {totalAnomalies} máy cần kiểm tra

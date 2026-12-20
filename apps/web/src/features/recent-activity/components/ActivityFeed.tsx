@@ -19,7 +19,7 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
   onSelectActivity,
   onInspectWorkstation,
 }) => {
-  const [isVisible, setIsVisible] = useState<boolean>(true);
+  const [isVisible, setIsVisible] = useState<boolean>(false);
   const [expandedList, setExpandedList] = useState<boolean>(false);
   const [internalSelectedActivity, setInternalSelectedActivity] = useState<ActivityItem | null>(null);
 
@@ -37,7 +37,7 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
     <div className="bg-surface border border-border rounded-sm shadow-2xs overflow-hidden flex flex-col">
       {/* Header: HOẠT ĐỘNG GẦN ĐÂY                    Ẩn/Hiện */}
       <div className="px-4 py-2.5 bg-surface-subtle border-b border-border-subtle flex items-center justify-between">
-        <h3 className="text-xs uppercase tracking-wider font-bold text-text-muted">
+        <h3 className="text-sm font-semibold text-text">
           {UI_LABELS.activity.title}
         </h3>
 

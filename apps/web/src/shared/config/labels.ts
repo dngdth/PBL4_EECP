@@ -104,14 +104,14 @@ export const UI_LABELS = {
     title: 'VÒNG ĐỜI CA THI',
   },
   environment: {
-    title: 'MÔI TRƯỜNG',
+    title: 'Môi trường',
     room: 'Phòng',
     gateway: 'Gateway',
     workstations: 'máy trạm',
     totalWorkstations: 'máy trạm',
   },
   policy: {
-    title: 'CHÍNH SÁCH BẢO MẬT',
+    title: 'Chính sách bảo mật',
     network: 'Mạng',
     usb: 'USB',
     blockedWeb: 'Chặn web cấm',
@@ -136,7 +136,7 @@ export const UI_LABELS = {
     lastAck: 'Xác nhận lần cuối',
   },
   workstations: {
-    title: 'MÁY TRẠM',
+    title: 'Máy trạm',
     total: 'TỔNG',
     ready: 'SẴN SÀNG',
     warning: 'CẢNH BÁO',
@@ -149,7 +149,7 @@ export const UI_LABELS = {
     inspect: 'Kiểm tra',
   },
   activity: {
-    title: 'HOẠT ĐỘNG GẦN ĐÂY',
+    title: 'Hoạt động gần đây',
     events: 'sự kiện',
     view: 'Xem',
     hide: 'Ẩn',

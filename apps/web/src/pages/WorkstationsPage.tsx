@@ -2,12 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { 
   Monitor, 
   RefreshCw, 
-  AlertCircle, 
-  CheckCircle2, 
-  XCircle, 
-  Search, 
-  Shield, 
-  Clock 
+  AlertCircle,
 } from 'lucide-react';
 import { 
   Workstation, 
@@ -21,10 +16,8 @@ import {
 } from '@/src/features/workstations';
 import { Button } from '@/src/shared/ui/button';
 import { Spinner } from '@/src/shared/ui/spinner';
-import { cn } from '@/src/shared/lib/cn';
 import { UI_LABELS } from '@/src/shared/config/labels';
 import { useRealtimeRefresh } from '@/src/shared/api/realtime';
-import { formatRelativeTime } from '@/src/shared/lib/formatters';
 
 export const WorkstationsPage: React.FC = () => {
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -64,10 +57,13 @@ export const WorkstationsPage: React.FC = () => {
     fetchAgentData(true);
   }, ['agents', 'api']);
 
-  // Convert Agent to Workstation ViewModel for Grid
+  // Convert Agent to Workstation ViewModel for Grid (DB OFFLINE overrides stale 30s presence ONLINE)
   const workstations: Workstation[] = useMemo(() => {
     return agents.map((agent) => {
-      const conn = agent.presence_health || agent.status || 'UNKNOWN';
+      const conn =
+        agent.status === 'OFFLINE'
+          ? 'OFFLINE'
+          : agent.presence_health || agent.status || 'UNKNOWN';
       return {
         id: agent.id,
         ip: agent.ip_address || '',
@@ -88,20 +84,6 @@ export const WorkstationsPage: React.FC = () => {
     if (!inspectingWorkstationId) return null;
     return workstations.find((w) => w.id === inspectingWorkstationId) || null;
   }, [workstations, inspectingWorkstationId]);
-
-  const onlineCount = useMemo(
-    () =>
-      workstations.filter(
-        (w) =>
-          w.connection_status === 'ONLINE' ||
-          w.connection_status === 'DEGRADED',
-      ).length,
-    [workstations],
-  );
-  const offlineCount = useMemo(
-    () => workstations.filter((w) => w.connection_status === 'OFFLINE').length,
-    [workstations],
-  );
 
   return (
     <div className="flex flex-col min-h-full w-full overflow-x-hidden">
@@ -135,41 +117,8 @@ export const WorkstationsPage: React.FC = () => {
         </div>
       </header>
 
-      {/* 2. Main Content Area */}
+      {/* 2. Main Content Area (connection breakdown lives once in WorkstationGrid header) */}
       <div className="w-full max-w-[1600px] mx-auto p-4 sm:p-6 lg:p-8 space-y-6 flex-1 min-w-0">
-        {/* Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-surface border border-border rounded-sm p-4 shadow-2xs flex items-center justify-between">
-          <div>
-            <div className="text-xs font-mono text-text-muted uppercase tracking-wider">Tổng máy trạm</div>
-            <div className="text-2xl font-bold font-mono text-text mt-1">{agents.length}</div>
-          </div>
-          <div className="w-10 h-10 rounded-full bg-surface-subtle border border-border flex items-center justify-center text-text-muted">
-            <Monitor className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-surface border border-border rounded-sm p-4 shadow-2xs flex items-center justify-between">
-          <div>
-            <div className="text-xs font-mono text-text-muted uppercase tracking-wider">Trực tuyến</div>
-            <div className="text-2xl font-bold font-mono text-success mt-1">{onlineCount}</div>
-          </div>
-          <div className="w-10 h-10 rounded-full bg-success-soft border border-success/30 flex items-center justify-center text-success-dark">
-            <CheckCircle2 className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-surface border border-border rounded-sm p-4 shadow-2xs flex items-center justify-between">
-          <div>
-            <div className="text-xs font-mono text-text-muted uppercase tracking-wider">Ngoại tuyến</div>
-            <div className="text-2xl font-bold font-mono text-error mt-1">{offlineCount}</div>
-          </div>
-          <div className="w-10 h-10 rounded-full bg-error-soft border border-error/30 flex items-center justify-center text-error-dark">
-            <XCircle className="w-5 h-5" />
-          </div>
-        </div>
-      </div>
-
       {/* 3. Error Banner */}
       {errorMsg && (
         <div className="p-4 bg-error-soft border border-error/30 rounded-sm text-xs text-error-dark flex items-center justify-between gap-3">
@@ -212,7 +161,7 @@ export const WorkstationsPage: React.FC = () => {
           </Button>
         </div>
       ) : (
-        <div className="h-[640px]">
+        <div className="min-h-[420px]">
           <WorkstationGrid
             workstations={workstations}
             onInspectWorkstation={(ws) => setInspectingWorkstationId(ws.id)}

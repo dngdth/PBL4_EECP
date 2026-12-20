@@ -303,24 +303,11 @@ export const WorkstationInspectModal: React.FC<WorkstationInspectModalProps> = (
           {/* TAB 1: TỔNG QUAN */}
           {activeTab === 'overview' && (
             <div className="space-y-4">
-              {/* Primary Status Summary: Connection, Last Heartbeat, Preflight, Policy */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 border border-border rounded-sm divide-y sm:divide-y-0 sm:divide-x divide-border bg-surface-subtle/40">
+              {/* Primary Status Summary: Connection, Preflight, Policy */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 border border-border rounded-sm divide-y sm:divide-y-0 sm:divide-x divide-border bg-surface-subtle/40">
                 <div className="p-3 space-y-1">
                   <div className="text-xs font-medium text-text-muted">Kết nối</div>
                   <ConnectionStatusBadge status={connectionStatus} size="sm" />
-                </div>
-                <div className="p-3 space-y-1">
-                  <div className="text-xs font-medium text-text-muted">Phản hồi gần nhất</div>
-                  <div className="text-xs font-semibold text-text">
-                    {workstation.last_heartbeat
-                      ? formatRelativeTime(workstation.last_heartbeat)
-                      : 'Chưa phản hồi'}
-                  </div>
-                  {workstation.last_heartbeat && (
-                    <div className="text-[11px] font-mono text-text-muted">
-                      {formatDateTime(workstation.last_heartbeat)}
-                    </div>
-                  )}
                 </div>
                 <div className="p-3 space-y-1">
                   <div className="text-xs font-medium text-text-muted">Kiểm tra trước thi</div>
@@ -399,74 +386,92 @@ export const WorkstationInspectModal: React.FC<WorkstationInspectModalProps> = (
                 )}
               </div>
 
-              {/* Machine Info: tight label-over-value pairs, hide empty optional fields */}
-              <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3 pb-3.5 border-b border-border-subtle">
-                <div>
-                  <dt className="text-xs text-text-muted">Địa chỉ IP</dt>
-                  <dd className="font-mono text-[13px] font-semibold text-text mt-0.5">
-                    {workstation.ip || 'Chưa có thông tin'}
-                  </dd>
-                </div>
-                {workstation.gateway_id && (
+              {/* Machine Info: grouped heading with tight label-over-value pairs, hide empty optional fields */}
+              <div className="space-y-2.5 pb-3.5 border-b border-border-subtle">
+                <h4 className="text-xs font-semibold text-text-muted">Thông tin máy</h4>
+                <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3">
                   <div>
-                    <dt className="text-xs text-text-muted">Gateway</dt>
-                    <dd className="font-mono text-[13px] text-text mt-0.5">{workstation.gateway_id}</dd>
-                  </div>
-                )}
-                {workstation.agent_version && (
-                  <div>
-                    <dt className="text-xs text-text-muted">Phiên bản Agent</dt>
-                    <dd className="font-mono text-[13px] text-text mt-0.5">{workstation.agent_version}</dd>
-                  </div>
-                )}
-                <div>
-                  <dt className="text-xs text-text-muted">Dịch vụ Agent</dt>
-                  <dd className="mt-0.5">
-                    {connectionStatus === 'OFFLINE' ? (
-                      <div className="space-y-0.5">
-                        <span className="text-[13px] text-text-muted">Chưa xác định (máy ngoại tuyến)</span>
-                        {workstation.service_health && (
-                          <div className="text-[11px] text-text-muted">
-                            Lần cuối báo cáo: {SERVICE_HEALTH_LABELS[workstation.service_health] || workstation.service_health}
-                          </div>
-                        )}
-                      </div>
-                    ) : workstation.service_health ? (
-                      <span
-                        className={cn(
-                          'text-[13px] font-medium',
-                          workstation.service_health === 'HEALTHY' && 'text-success-dark',
-                          workstation.service_health === 'DEGRADED' && 'text-warning-dark',
-                          workstation.service_health === 'UNAVAILABLE' && 'text-error-dark',
-                        )}
-                        title="Agent hiện khởi tạo HEALTHY trước lần kiểm tra đầu tiên (sẽ được khắc phục ở PR Backend/Agent)."
-                      >
-                        {SERVICE_HEALTH_LABELS[workstation.service_health] || workstation.service_health}
-                      </span>
-                    ) : (
-                      <span className="text-[13px] text-text-muted">Chưa có thông tin</span>
-                    )}
-                  </dd>
-                </div>
-                {(sessionStatus === 'RESTORING' ||
-                  sessionStatus === 'FINISHED' ||
-                  sessionStatus === 'NORMAL') && (
-                  <div>
-                    <dt className="text-xs text-text-muted">Khôi phục cấu hình</dt>
-                    <dd className="text-[13px] font-semibold text-text mt-0.5">
-                      {workstation.restored ? 'Đã xác nhận' : 'Chưa xác nhận'}
+                    <dt className="text-xs text-text-muted">Địa chỉ IP</dt>
+                    <dd className="font-mono text-[13px] font-semibold text-text mt-0.5">
+                      {workstation.ip || 'Chưa có thông tin'}
                     </dd>
                   </div>
-                )}
-                {workstation.latest_incident && (
-                  <div className="col-span-2 sm:col-span-3">
-                    <dt className="text-xs text-text-muted">Sự cố gần nhất</dt>
+                  {workstation.gateway_id && (
+                    <div>
+                      <dt className="text-xs text-text-muted">Gateway</dt>
+                      <dd className="font-mono text-[13px] text-text mt-0.5">{workstation.gateway_id}</dd>
+                    </div>
+                  )}
+                  {workstation.agent_version && (
+                    <div>
+                      <dt className="text-xs text-text-muted">Phiên bản Agent</dt>
+                      <dd className="font-mono text-[13px] text-text mt-0.5">{workstation.agent_version}</dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt className="text-xs text-text-muted">Phản hồi gần nhất</dt>
                     <dd className="text-[13px] text-text mt-0.5">
-                      {workstation.latest_incident.category} · {workstation.latest_incident.severity}
+                      {workstation.last_heartbeat ? (
+                        <>
+                          <span className="font-medium">{formatRelativeTime(workstation.last_heartbeat)}</span>
+                          <span className="text-[11px] font-mono text-text-muted block">
+                            {formatDateTime(workstation.last_heartbeat)}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-text-muted">Chưa phản hồi</span>
+                      )}
                     </dd>
                   </div>
-                )}
-              </dl>
+                  <div>
+                    <dt className="text-xs text-text-muted">Dịch vụ Agent</dt>
+                    <dd className="mt-0.5">
+                      {connectionStatus === 'OFFLINE' ? (
+                        <div className="space-y-0.5">
+                          <span className="text-[13px] text-text-muted">Chưa xác định (máy ngoại tuyến)</span>
+                          {workstation.service_health && (
+                            <div className="text-[11px] text-text-muted">
+                              Lần cuối báo cáo: {SERVICE_HEALTH_LABELS[workstation.service_health] || workstation.service_health}
+                            </div>
+                          )}
+                        </div>
+                      ) : workstation.service_health ? (
+                        <span
+                          className={cn(
+                            'text-[13px] font-medium',
+                            workstation.service_health === 'HEALTHY' && 'text-success-dark',
+                            workstation.service_health === 'DEGRADED' && 'text-warning-dark',
+                            workstation.service_health === 'UNAVAILABLE' && 'text-error-dark',
+                          )}
+                          title="Agent hiện khởi tạo HEALTHY trước lần kiểm tra đầu tiên (sẽ được khắc phục ở PR Backend/Agent)."
+                        >
+                          {SERVICE_HEALTH_LABELS[workstation.service_health] || workstation.service_health}
+                        </span>
+                      ) : (
+                        <span className="text-[13px] text-text-muted">Chưa có thông tin</span>
+                      )}
+                    </dd>
+                  </div>
+                  {(sessionStatus === 'RESTORING' ||
+                    sessionStatus === 'FINISHED' ||
+                    sessionStatus === 'NORMAL') && (
+                    <div>
+                      <dt className="text-xs text-text-muted">Khôi phục cấu hình</dt>
+                      <dd className="text-[13px] font-semibold text-text mt-0.5">
+                        {workstation.restored ? 'Đã xác nhận' : 'Chưa xác nhận'}
+                      </dd>
+                    </div>
+                  )}
+                  {workstation.latest_incident && (
+                    <div className="col-span-2 sm:col-span-3">
+                      <dt className="text-xs text-text-muted">Sự cố gần nhất</dt>
+                      <dd className="text-[13px] text-text mt-0.5">
+                        {workstation.latest_incident.category} · {workstation.latest_incident.severity}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+              </div>
 
               {/* Expandable Technical Details */}
               <details className="group text-xs text-text-muted">
@@ -831,34 +836,8 @@ export const WorkstationInspectModal: React.FC<WorkstationInspectModalProps> = (
           )}
         </div>
 
-        {/* Clean Footer Actions */}
-        <div className="flex items-center justify-between pt-3 mt-3 border-t border-border-subtle gap-2 flex-wrap">
-          <div className="flex items-center gap-2">
-            {sessionId && activeTab !== 'diagnostics' && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleRetry}
-                isLoading={isRetrying}
-                leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
-              >
-                Chạy lại tiền kiểm
-              </Button>
-            )}
-            {onViewCommandQueue && activeTab !== 'commands' && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => onViewCommandQueue(workstation.id)}
-                leftIcon={<Terminal className="w-3.5 h-3.5" />}
-              >
-                Hàng đợi lệnh
-              </Button>
-            )}
-          </div>
-
+        {/* Clean Footer (contextual actions live once inside their respective tabs) */}
+        <div className="flex items-center justify-end pt-3 mt-3 border-t border-border-subtle">
           <Button type="button" variant="secondary" size="sm" onClick={onClose}>
             {UI_LABELS.actions.close}
           </Button>

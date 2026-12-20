@@ -103,7 +103,7 @@ export const SessionEnvironmentCard: React.FC<SessionEnvironmentCardProps> = ({
     <div className="bg-surface border border-border rounded-sm shadow-2xs overflow-hidden">
       {/* Header (clean title without repeating status shown in body) */}
       <div className="px-4 py-2.5 bg-surface-subtle border-b border-border-subtle flex items-center justify-between gap-2">
-        <h3 className="text-xs uppercase tracking-wider font-bold text-text-muted font-sans">
+        <h3 className="text-sm font-semibold text-text font-sans">
           {UI_LABELS.environment.title}
         </h3>
         {!gatewayId && (
@@ -113,25 +113,24 @@ export const SessionEnvironmentCard: React.FC<SessionEnvironmentCardProps> = ({
 
       {/* Main Content */}
       <div className="p-4 space-y-3 font-sans">
-        <div className="flex items-start justify-between gap-4">
-          {/* Room Column */}
-          <div className="min-w-0 flex-1">
-            <div className="text-xs text-text-muted">Phòng máy thi</div>
-            <div className="font-mono font-bold text-base text-text truncate mt-0.5" title={roomId || ''}>
+        {/* Vertical stack to prevent cramped wrapping in the narrow side column */}
+        <dl className="space-y-2.5">
+          <div className="min-w-0">
+            <dt className="text-xs text-text-muted">Phòng máy thi</dt>
+            <dd className="font-mono font-semibold text-sm text-text break-words mt-0.5" title={roomId || ''}>
               {roomId || '—'}
-            </div>
+            </dd>
           </div>
 
-          {/* Gateway Column */}
-          <div className="min-w-0 flex-1 text-right">
-            <div className="text-xs text-text-muted">Gateway phòng</div>
-            <div className="font-mono font-semibold text-sm text-text truncate mt-0.5" title={gatewayId || ''}>
+          <div className="min-w-0">
+            <dt className="text-xs text-text-muted">Gateway phòng</dt>
+            <dd className="font-mono font-semibold text-sm text-text break-words mt-0.5" title={gatewayId || ''}>
               {gatewayId || 'Trực tiếp'}
-            </div>
+            </dd>
           </div>
-        </div>
+        </dl>
 
-        {/* Distinct Gateway & Server Connection lines (zero repetition, zero extra badges) */}
+        {/* Distinct Gateway status; show uplink/pending on main card only when noteworthy (all details live in Gateway modal) */}
         {gatewayId && (
           <dl className="space-y-1.5 pt-2.5 border-t border-border-subtle text-xs">
             <div className="flex items-center justify-between gap-2">
@@ -144,58 +143,55 @@ export const SessionEnvironmentCard: React.FC<SessionEnvironmentCardProps> = ({
                 <span>{statusDisplay.label}</span>
               </dd>
             </div>
-            {gatewayState && (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <dt className="text-text-muted" title="Trạng thái đường truyền từ Gateway lên máy chủ (backend_uplink_status)">
-                    Kết nối lên máy chủ
-                  </dt>
-                  <dd className={cn('font-semibold', uplinkClass)}>
-                    {GATEWAY_STATUS_LABELS[gatewayState.backend_uplink_status] ||
-                      gatewayState.backend_uplink_status}
-                  </dd>
-                </div>
+            {gatewayState && gatewayState.backend_uplink_status !== gatewayState.status && (
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-text-muted" title="Trạng thái đường truyền từ Gateway lên máy chủ (backend_uplink_status)">
+                  Kết nối lên máy chủ
+                </dt>
+                <dd className={cn('font-semibold', uplinkClass)}>
+                  {GATEWAY_STATUS_LABELS[gatewayState.backend_uplink_status] ||
+                    gatewayState.backend_uplink_status}
+                </dd>
+              </div>
+            )}
+            {gatewayState &&
+              ((gatewayState.pending_event_count ?? 0) > 0 || Boolean(gatewayState.last_flush_error)) && (
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-text-muted">Sự kiện chờ gửi</dt>
-                  <dd className="font-mono font-semibold text-text">
-                    {gatewayState.pending_event_count ?? 'Chưa có'}
+                  <dd className="font-mono font-semibold text-warning-dark">
+                    {gatewayState.pending_event_count ?? 0}
                   </dd>
                 </div>
-              </>
-            )}
+              )}
           </dl>
         )}
 
-        {/* Divider and Actions */}
-        <div className="pt-3 border-t border-border-subtle flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="text-text font-semibold">
-            {workstationCount ?? 0} máy trạm
-          </span>
-
-          <div className="flex items-center gap-3">
-            {gatewayId && onViewGatewayDetails && (
+        {/* Actions (no duplicate machine count — already shown at MÁY TRẠM (N)) */}
+        {gatewayId && (onViewGatewayDetails || onOpenCommandQueue) && (
+          <div className="pt-3 border-t border-border-subtle flex items-center justify-between gap-3 text-xs">
+            {onViewGatewayDetails ? (
               <button
                 type="button"
                 onClick={onViewGatewayDetails}
-                className="text-xs font-medium text-text-muted hover:text-text flex items-center gap-1 cursor-pointer transition-colors"
+                className="font-medium text-text-muted hover:text-text flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <Router className="w-3.5 h-3.5" />
                 <span>Chi tiết GW</span>
               </button>
-            )}
+            ) : <span />}
 
-            {gatewayId && onOpenCommandQueue && (
+            {onOpenCommandQueue && (
               <button
                 type="button"
                 onClick={() => onOpenCommandQueue(gatewayId)}
-                className="text-xs font-medium text-primary hover:text-primary-dark flex items-center gap-1 cursor-pointer transition-colors"
+                className="font-medium text-primary hover:text-primary-dark flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <Terminal className="w-3.5 h-3.5" />
                 <span>Hàng đợi lệnh</span>
               </button>
             )}
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

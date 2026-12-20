@@ -164,8 +164,16 @@ export const GatewaysPage: React.FC = () => {
 
                 <dl className="grid grid-cols-2 gap-3 mt-4 text-xs font-sans">
                   <div>
-                    <dt className="text-text-muted">Kết nối máy chủ</dt>
-                    <dd className="font-semibold text-text mt-0.5">
+                    <dt className="text-text-muted">Kết nối lên máy chủ</dt>
+                    <dd
+                      className={
+                        gateway.backend_uplink_status === 'OFFLINE'
+                          ? 'font-semibold text-error-dark mt-0.5'
+                          : gateway.backend_uplink_status === 'DEGRADED'
+                            ? 'font-semibold text-warning-dark mt-0.5'
+                            : 'font-semibold text-text mt-0.5'
+                      }
+                    >
                       {gatewayStatusLabel(gateway.backend_uplink_status)}
                     </dd>
                   </div>

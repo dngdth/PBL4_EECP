@@ -466,9 +466,9 @@ export function ScreenEvidencePanel({
           )}
         </div>
       ) : (
-        <div className="p-6 text-center bg-surface-subtle border border-dashed border-border rounded text-xs text-text-muted space-y-1">
-          <ImageOff className="w-6 h-6 mx-auto text-text-subtle" />
-          <p>Chưa có ảnh bằng chứng nào.</p>
+        <div className="p-4 text-center bg-surface-subtle border border-dashed border-border rounded text-xs text-text-muted flex items-center justify-center gap-2">
+          <ImageOff className="w-4 h-4 text-text-subtle shrink-0" />
+          <span>Chưa có ảnh bằng chứng.</span>
         </div>
       )}
     </section>

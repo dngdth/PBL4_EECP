@@ -10,6 +10,7 @@ import { SessionHeader } from '../../exam-sessions/components/SessionHeader';
 import { StaticRouter } from 'react-router-dom';
 import { WorkstationCard } from '../../workstations/components/WorkstationCard';
 import { WorkstationGrid } from '../../workstations/components/WorkstationGrid';
+import { AgentSelector } from '../../workstations/components/AgentSelector';
 import { AlertPanel } from './AlertPanel';
 import { WorkstationInspectModal } from '../../workstations/components/WorkstationInspectModal';
 import { PolicySummaryCard } from '../../security-policy/components/PolicySummaryCard';
@@ -23,12 +24,15 @@ test('WorkstationCard renders neutral styling without 4 empty tiles when preflig
   });
 
   const neutralHtml = renderToStaticMarkup(
-    <WorkstationCard workstation={session.workstations[0]} onInspect={() => {}} />,
+    <WorkstationCard workstation={session.workstations[0]} sessionStatus="DEPLOYING" onInspect={() => {}} />,
   );
 
+  assert.match(neutralHtml, /AGT-001/);
   assert.match(neutralHtml, /Trực tuyến/);
   assert.match(neutralHtml, /Chưa kiểm tra trước thi/);
-  assert.match(neutralHtml, /Chưa phản hồi/);
+  // Secondary info (IP, heartbeat) moved off grid card into List view & Inspect modal
+  assert.doesNotMatch(neutralHtml, />10\.0\.0\.5</);
+  assert.doesNotMatch(neutralHtml, /Chưa phản hồi/);
   assert.doesNotMatch(neutralHtml, /Chưa có kiểm tra chi tiết/);
   assert.doesNotMatch(neutralHtml, /Sẵn sàng/);
   assert.doesNotMatch(neutralHtml, /bg-error-soft/);
@@ -37,9 +41,16 @@ test('WorkstationCard renders neutral styling without 4 empty tiles when preflig
   assert.doesNotMatch(neutralHtml, />Mạng<\/span>/);
   assert.doesNotMatch(neutralHtml, />USB<\/span>/);
 
+  // During RUNNING, neutral unchecked preflight text is omitted to reduce noise
+  const runningHtml = renderToStaticMarkup(
+    <WorkstationCard workstation={session.workstations[0]} sessionStatus="RUNNING" onInspect={() => {}} />,
+  );
+  assert.doesNotMatch(runningHtml, /Chưa kiểm tra trước thi/);
+
   const withEventsHtml = renderToStaticMarkup(
     <WorkstationCard
       workstation={session.workstations[0]}
+      sessionStatus="RUNNING"
       onInspect={() => {}}
       eventStats={{ total: 28, critical: 1, warning: 27, info: 0, policy_violations: 28, technical_alerts: 0 }}
     />,
@@ -81,9 +92,8 @@ test('PolicySummaryCard avoids stray dollar bug and requires valid matching hash
 
   assert.match(html, /\(11\/12\)/);
   assert.doesNotMatch(html, /\(11\/\$12\)/);
-  assert.match(html, /Cho phép 1 ứng dụng/);
-  assert.match(html, /Chặn 1 ứng dụng/);
-  // Desired config tags must NOT use green success-soft styling before full enforcement
+  // Rules are hidden by default (progressive disclosure inside Chi tiết)
+  assert.doesNotMatch(html, /Chặn web cấm/);
   assert.doesNotMatch(html, /bg-success-soft[^>]*>[^<]*Chặn web cấm/);
 
   // DEGRADED session where all workstations actually ACKed policy hash must NOT blame policy failure
@@ -105,8 +115,7 @@ test('PolicySummaryCard avoids stray dollar bug and requires valid matching hash
       workstations={allAcked}
     />,
   );
-  assert.match(degradedAckedHtml, /Cho phép 2 ứng dụng/);
-  assert.match(degradedAckedHtml, /Chặn 3 ứng dụng/);
+  assert.match(degradedAckedHtml, /INTERNET_NO_AI/);
   assert.match(degradedAckedHtml, /Đã xác nhận \(12\/12\) · còn cảnh báo/);
   assert.doesNotMatch(degradedAckedHtml, /Lỗi áp dụng chính sách/);
 
@@ -189,7 +198,7 @@ test('SessionEnvironmentCard does not fabricate Trực tuyến when gateway heal
   assert.doesNotMatch(mismatchHtml, />Trực tuyến<\/span>/);
 });
 
-test('SessionLifecycleStepper uses completed labels and flags force-started readiness', () => {
+test('SessionLifecycleStepper displays 5 unified stages and flags force-started preparation', () => {
   const html = renderToStaticMarkup(
     <SessionLifecycleStepper
       status="RUNNING"
@@ -198,11 +207,16 @@ test('SessionLifecycleStepper uses completed labels and flags force-started read
       forceStartReason="Máy AGT-004 đang ngoại tuyến"
     />,
   );
-  assert.match(html, /Triển khai chính sách/);
-  assert.match(html, /Kiểm tra máy trạm/);
-  assert.doesNotMatch(html, /Đang triển khai/);
-  assert.doesNotMatch(html, /Đang kiểm tra/);
+  // Exact 5 stages: Đã tạo -> Chuẩn bị -> Thi -> Khôi phục -> Hoàn tất
+  assert.equal((html.match(/<li\b/g) || []).length, 5);
+  assert.match(html, /Đã tạo/);
+  assert.match(html, /Chuẩn bị/);
+  assert.match(html, />Thi</);
+  assert.match(html, /Khôi phục/);
+  assert.match(html, /Hoàn tất/);
+  // "Còn cảnh báo" is a secondary state under Chuẩn bị, not a separate step
   assert.match(html, /Còn cảnh báo/);
+  assert.match(html, /bg-warning/);
   assert.match(html, /Máy AGT-004 đang ngoại tuyến/);
 
   const mapped = normalizeSession({
@@ -375,7 +389,7 @@ test('WorkstationGrid uses compact header stats and grouped filter dropdown inst
   );
 
   // Header shows title with total once and concise plain-text connection counts
-  assert.match(html, /MÁY TRẠM \(3\)/);
+  assert.match(html, /Máy trạm \(3\)/);
   assert.match(html, /1 trực tuyến/);
   assert.match(html, /1 không ổn định/);
   assert.match(html, /1 ngoại tuyến/);
@@ -403,16 +417,18 @@ test('SessionLifecycleStepper distinguishes RESTORING from NORMAL on pipeline se
   const restoringHtml = renderToStaticMarkup(
     <SessionLifecycleStepper status="RESTORING" hasGateway={true} />,
   );
-  assert.match(restoringHtml, /Đang khôi phục/);
+  assert.match(restoringHtml, /Khôi phục/);
+  assert.match(restoringHtml, /Đang thực hiện/);
   assert.match(restoringHtml, /Hoàn tất/);
   // Final step must NOT show green completed indicator while RESTORING
-  assert.doesNotMatch(restoringHtml, /bg-success[^>]*>[^<]*<svg[^>]*>[\s\S]*?<\/svg><\/span><span[^>]*>Hoàn tất/);
+  assert.doesNotMatch(restoringHtml, /bg-success[^"]*"><svg[\s\S]*?<\/svg><\/span><\/div><span[^>]*>Hoàn tất/);
 
   const normalHtml = renderToStaticMarkup(
     <SessionLifecycleStepper status="NORMAL" hasGateway={true} />,
   );
-  assert.match(normalHtml, /Khôi phục cấu hình/);
+  assert.match(normalHtml, /Khôi phục/);
   assert.match(normalHtml, /Hoàn tất/);
+  assert.doesNotMatch(normalHtml, /Đang thực hiện/);
 });
 
 test('SessionHeader wraps long titles and avoids duplicate RESTORING status pill', () => {
@@ -445,4 +461,14 @@ test('SessionHeader wraps long titles and avoids duplicate RESTORING status pill
   const matches = html.match(/Đang khôi phục cấu hình/g) || [];
   assert.equal(matches.length, 1);
   assert.doesNotMatch(html, /Đang khôi phục cấu hình\.\.\./);
+});
+
+test('AgentSelector avoids fake PC batch buttons while keeping manual workstation input', () => {
+  const html = renderToStaticMarkup(
+    <AgentSelector agents={[]} selectedWorkstationIds={[]} onChange={() => {}} />,
+  );
+  assert.doesNotMatch(html, /\+12 PC mẫu/);
+  assert.doesNotMatch(html, /\+24 PC mẫu/);
+  assert.match(html, /Nhập mã máy thủ công/);
+  assert.match(html, /Thêm/);
 });

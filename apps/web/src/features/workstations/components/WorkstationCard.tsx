@@ -1,8 +1,7 @@
 import React from 'react';
 import { Shield, Network, Activity, Usb } from 'lucide-react';
-import { Workstation } from '@/src/domain';
+import { SessionStatus, Workstation } from '@/src/domain';
 import { cn } from '@/src/shared/lib/cn';
-import { formatRelativeTime } from '@/src/shared/lib/formatters';
 import {
   CONNECTION_STATUS_LABELS,
   PREFLIGHT_STATUS_LABELS,
@@ -12,6 +11,7 @@ import type { AgentEventStats } from '@/src/features/alerts';
 
 export interface WorkstationCardProps {
   workstation: Workstation;
+  sessionStatus?: SessionStatus;
   onInspect: (ws: Workstation) => void;
   eventStats?: AgentEventStats;
 }
@@ -45,6 +45,7 @@ function getCriterionStyle(
 
 export const WorkstationCard: React.FC<WorkstationCardProps> = ({
   workstation,
+  sessionStatus,
   onInspect,
   eventStats,
 }) => {
@@ -82,6 +83,18 @@ export const WorkstationCard: React.FC<WorkstationCardProps> = ({
   const periphState = getCriterionStyle(details?.peripheral_check, true);
 
   const hasEvents = Boolean(eventStats && eventStats.total > 0);
+  const isPrepPhase =
+    !sessionStatus ||
+    sessionStatus === 'CREATED' ||
+    sessionStatus === 'DEPLOYING' ||
+    sessionStatus === 'PREFLIGHT' ||
+    sessionStatus === 'READY' ||
+    sessionStatus === 'DEGRADED';
+  const showPreflightLine =
+    preflightStatus === 'FAILED' ||
+    preflightStatus === 'WARNING' ||
+    preflightStatus === 'PASSED' ||
+    isPrepPhase;
 
   return (
     <div
@@ -125,23 +138,13 @@ export const WorkstationCard: React.FC<WorkstationCardProps> = ({
             'group-hover:border-border-hover',
           )}
         >
-          {/* Row 1: ID + IP + Single Connection Status */}
-          <div className="flex items-start justify-between gap-2 border-b border-border-subtle pb-2 min-w-0">
-            <div className="min-w-0 flex-1">
-              <div
-                className="font-mono font-bold text-sm text-text leading-tight truncate"
-                title={workstation.id}
-              >
-                {workstation.id}
-              </div>
-              {workstation.ip && (
-                <span
-                  className="font-mono text-xs text-text-muted truncate block mt-0.5"
-                  title={workstation.ip}
-                >
-                  {workstation.ip}
-                </span>
-              )}
+          {/* Row 1: Machine Name + Single Connection Status (IP moved to List view & Inspect modal) */}
+          <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2 min-w-0">
+            <div
+              className="font-mono font-bold text-sm text-text leading-tight truncate min-w-0 flex-1"
+              title={workstation.ip ? `${workstation.id} (${workstation.ip})` : workstation.id}
+            >
+              {workstation.id}
             </div>
 
             <span
@@ -157,46 +160,52 @@ export const WorkstationCard: React.FC<WorkstationCardProps> = ({
             </span>
           </div>
 
-          {/* Row 2: Preflight (plain colored text — avoids stacking multiple badges) + Event Count */}
-          <div className="flex items-center justify-between gap-2 min-h-[22px] flex-wrap">
-            {preflightStatus === 'PASSED' ||
-            preflightStatus === 'WARNING' ||
-            preflightStatus === 'FAILED' ? (
-              <span
-                className={cn(
-                  'text-xs font-sans font-medium truncate',
-                  preflightStatus === 'PASSED' && 'text-success-dark',
-                  preflightStatus === 'WARNING' && 'text-warning-dark',
-                  preflightStatus === 'FAILED' && 'text-error-dark',
-                )}
-                title={`Kiểm tra trước thi: ${preflightLabel}`}
-              >
-                Kiểm tra: {preflightLabel}
-              </span>
-            ) : (
-              <span className="text-xs text-text-muted font-sans truncate">
-                {preflightStatus === 'PENDING'
-                  ? 'Đang kiểm tra trước thi'
-                  : 'Chưa kiểm tra trước thi'}
-              </span>
-            )}
+          {/* Row 2: Preflight (when meaningful for current phase) + Event Count (only when > 0) */}
+          {(showPreflightLine || hasEvents) && (
+            <div className="flex items-center justify-between gap-2 min-h-[20px] flex-wrap">
+              {showPreflightLine ? (
+                preflightStatus === 'PASSED' ||
+                preflightStatus === 'WARNING' ||
+                preflightStatus === 'FAILED' ? (
+                  <span
+                    className={cn(
+                      'text-xs font-sans font-medium truncate',
+                      preflightStatus === 'PASSED' && 'text-success-dark',
+                      preflightStatus === 'WARNING' && 'text-warning-dark',
+                      preflightStatus === 'FAILED' && 'text-error-dark',
+                    )}
+                    title={`Kiểm tra trước thi: ${preflightLabel}`}
+                  >
+                    Kiểm tra: {preflightLabel}
+                  </span>
+                ) : (
+                  <span className="text-xs text-text-muted font-sans truncate">
+                    {preflightStatus === 'PENDING'
+                      ? 'Đang kiểm tra trước thi'
+                      : 'Chưa kiểm tra trước thi'}
+                  </span>
+                )
+              ) : (
+                <span />
+              )}
 
-            {hasEvents && (
-              <span
-                className={cn(
-                  'text-xs font-sans font-semibold whitespace-nowrap shrink-0 tabular-nums',
-                  eventStats!.critical > 0
-                    ? 'text-error-dark'
-                    : eventStats!.warning > 0
-                      ? 'text-warning-dark'
-                      : 'text-text-muted',
-                )}
-                title={`${eventStats!.total} sự kiện trong phạm vi dữ liệu đã tải`}
-              >
-                {eventStats!.total} sự kiện
-              </span>
-            )}
-          </div>
+              {hasEvents && (
+                <span
+                  className={cn(
+                    'text-xs font-sans font-semibold whitespace-nowrap shrink-0 tabular-nums',
+                    eventStats!.critical > 0
+                      ? 'text-error-dark'
+                      : eventStats!.warning > 0
+                        ? 'text-warning-dark'
+                        : 'text-text-muted',
+                  )}
+                  title={`${eventStats!.total} sự kiện trong phạm vi dữ liệu đã tải`}
+                >
+                  {eventStats!.total} sự kiện
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Row 3: Real preflight check tiles ONLY when Backend actually reported checks (no empty placeholder box!) */}
           {details &&
@@ -262,14 +271,8 @@ export const WorkstationCard: React.FC<WorkstationCardProps> = ({
             </div>
           )}
 
-          {/* Row 4: Heartbeat & Inspect Cue */}
-          <div className="pt-2 border-t border-border-subtle flex items-center justify-between gap-2 text-xs text-text-muted font-sans mt-auto">
-            <span className="truncate min-w-0">
-              {workstation.last_heartbeat
-                ? `Phản hồi: ${formatRelativeTime(workstation.last_heartbeat)}`
-                : 'Chưa phản hồi'}
-            </span>
-
+          {/* Row 3: Inspect Cue (heartbeat moved to List view & Inspect modal) */}
+          <div className="pt-2 border-t border-border-subtle flex items-center justify-end text-xs font-sans mt-auto">
             <span className="font-semibold text-primary group-hover:underline whitespace-nowrap shrink-0">
               Chi tiết →
             </span>

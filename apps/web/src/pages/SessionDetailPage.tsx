@@ -392,7 +392,7 @@ export const SessionDetailPage: React.FC = () => {
             {/* Giám thị phụ trách */}
             <div className="bg-surface border border-border rounded-sm shadow-2xs p-4 space-y-2">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs uppercase tracking-wider font-bold text-text-muted">
+                <h3 className="text-sm font-semibold text-text">
                   Giám thị phụ trách
                 </h3>
                 {isAdmin && (
@@ -410,10 +410,10 @@ export const SessionDetailPage: React.FC = () => {
                   {session.examiners.map((examiner) => (
                     <li
                       key={examiner.id}
-                      className="flex items-center justify-between gap-2 py-1.5 text-xs"
+                      className="py-1.5 text-xs font-medium text-text truncate"
+                      title={`${examiner.full_name} (@${examiner.username})`}
                     >
-                      <span className="font-medium text-text truncate">{examiner.full_name}</span>
-                      <span className="font-mono text-[11px] text-text-muted shrink-0">@{examiner.username}</span>
+                      {examiner.full_name}
                     </li>
                   ))}
                 </ul>
@@ -445,6 +445,7 @@ export const SessionDetailPage: React.FC = () => {
           <div className="lg:col-span-9 xl:col-span-9 flex flex-col min-w-0">
             <WorkstationGrid
               workstations={session.workstations}
+              sessionStatus={session.status}
               eventCountsByAgent={eventCountsByAgent}
               onInspectWorkstation={(ws) => setInspectingWorkstationId(ws.id)}
               onRefresh={() => fetchSessionData(false)}
@@ -470,7 +471,7 @@ export const SessionDetailPage: React.FC = () => {
           {/* Giám thị phụ trách (parity with desktop) */}
           <section className="bg-surface border border-border rounded-sm shadow-2xs p-4 space-y-2">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs uppercase tracking-wider font-bold text-text-muted">
+              <h3 className="text-sm font-semibold text-text">
                 Giám thị phụ trách
               </h3>
               {isAdmin && (
@@ -488,10 +489,10 @@ export const SessionDetailPage: React.FC = () => {
                 {session.examiners.map((examiner) => (
                   <li
                     key={examiner.id}
-                    className="flex items-center justify-between gap-2 py-1.5 text-xs"
+                    className="py-1.5 text-xs font-medium text-text truncate"
+                    title={`${examiner.full_name} (@${examiner.username})`}
                   >
-                    <span className="font-medium text-text truncate">{examiner.full_name}</span>
-                    <span className="font-mono text-[11px] text-text-muted shrink-0">@{examiner.username}</span>
+                    {examiner.full_name}
                   </li>
                 ))}
               </ul>
@@ -517,6 +518,7 @@ export const SessionDetailPage: React.FC = () => {
           <section className="min-w-0">
             <WorkstationGrid
               workstations={session.workstations}
+              sessionStatus={session.status}
               eventCountsByAgent={eventCountsByAgent}
               onInspectWorkstation={(ws) => setInspectingWorkstationId(ws.id)}
               onRefresh={() => fetchSessionData(false)}
@@ -543,7 +545,7 @@ export const SessionDetailPage: React.FC = () => {
           >
             <div className="flex items-center gap-2">
               <ImageIcon className="w-4 h-4 text-primary shrink-0" />
-              <span className="text-xs uppercase tracking-wider font-bold text-text">
+              <span className="text-sm font-semibold text-text">
                 Kho ảnh bằng chứng toàn ca thi
               </span>
             </div>

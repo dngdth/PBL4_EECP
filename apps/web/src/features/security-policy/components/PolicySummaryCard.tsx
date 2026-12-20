@@ -64,7 +64,7 @@ export const PolicySummaryCard: React.FC<PolicySummaryCardProps> = ({
     <div className="bg-surface border border-border rounded-sm shadow-2xs overflow-hidden flex flex-col">
       {/* Header */}
       <div className="px-4 py-2.5 bg-surface-subtle border-b border-border-subtle flex items-center justify-between">
-        <h3 className="text-xs uppercase tracking-wider font-bold text-text-muted">
+        <h3 className="text-sm font-semibold text-text">
           {UI_LABELS.policy.title}
         </h3>
 
@@ -85,33 +85,10 @@ export const PolicySummaryCard: React.FC<PolicySummaryCardProps> = ({
       <div className="p-4 space-y-3 font-sans">
         {policy ? (
           <>
-            {/* Primary Policy Name */}
-            <div className="flex items-start justify-between gap-2">
-              <div className="font-sans font-bold text-sm text-text truncate">
-                {policy.name || 'Chính sách bảo mật phòng'}
-              </div>
-              <span className="text-xs text-text-muted shrink-0 whitespace-nowrap">
-                Cho phép {policy.allowed_processes.length} ứng dụng
-              </span>
+            {/* Primary Policy Name (secondary rules/counts moved to expandable Chi tiết) */}
+            <div className="font-sans font-bold text-sm text-text truncate">
+              {policy.name || 'Chính sách bảo mật phòng'}
             </div>
-
-            {/* Deployed At Metadata */}
-            {policy.deployed_at && (
-              <div className="text-xs text-text-muted flex items-center gap-1">
-                <span>Áp dụng lúc {formatDateTime(policy.deployed_at)}</span>
-              </div>
-            )}
-
-            {/* Concise plain-text summary of desired policy rules (no decorative pills!) */}
-            <p className="text-xs text-text-muted leading-relaxed">
-              {[
-                policy.network_lockdown ? 'Chặn web cấm' : 'Không chặn web',
-                policy.usb_storage_blocked ? 'Khóa lưu trữ USB' : 'Mở USB',
-                policy.strict_mode && (policy.denied_processes?.length ?? 0) > 0
-                  ? `Chặn ${policy.denied_processes!.length} ứng dụng`
-                  : 'Không chặn ứng dụng',
-              ].join(' · ')}
-            </p>
 
             {/* Confirmation Status & Action Chi tiết */}
             <div className="pt-3 border-t border-border-subtle flex items-center justify-between text-xs">
@@ -217,12 +194,28 @@ export const PolicySummaryCard: React.FC<PolicySummaryCardProps> = ({
               </button>
             </div>
 
-            {/* Collapsible Technical Details */}
+            {/* Collapsible Policy Rules & Technical Details */}
             {showTechnicalDetails && (
               <div className="pt-2.5 border-t border-border-subtle space-y-2 text-xs">
+                {policy.deployed_at && (
+                  <div className="text-text-muted">
+                    Gửi cấu hình lúc <span className="font-mono text-text">{formatDateTime(policy.deployed_at)}</span>
+                  </div>
+                )}
+
+                <p className="text-text-muted leading-relaxed">
+                  {[
+                    policy.network_lockdown ? 'Chặn web cấm' : 'Không chặn web',
+                    policy.usb_storage_blocked ? 'Khóa lưu trữ USB' : 'Mở USB',
+                    policy.strict_mode && (policy.denied_processes?.length ?? 0) > 0
+                      ? `Chặn ${policy.denied_processes!.length} ứng dụng`
+                      : 'Không chặn ứng dụng',
+                  ].join(' · ')}
+                </p>
+
                 <div>
                   <span className="text-[11px] font-bold text-text-muted block mb-1">
-                    {UI_LABELS.policy.allowedProcesses} ({policy.allowed_processes.length}):
+                    Cho phép {policy.allowed_processes.length} ứng dụng:
                   </span>
                   <div className="flex flex-wrap gap-1">
                     {policy.allowed_processes.map((proc) => (

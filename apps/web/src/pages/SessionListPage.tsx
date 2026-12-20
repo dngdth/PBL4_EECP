@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Search, RefreshCw, Layers, ArrowRight, Clock, DoorOpen, Router, Monitor, AlertTriangle } from 'lucide-react';
+import { Plus, Search, RefreshCw, Layers, ArrowRight, Clock, DoorOpen } from 'lucide-react';
 import { listSessions, SessionStatusBadge } from '@/src/features/exam-sessions';
 import { ExamSession } from '@/src/domain';
 import { Button } from '@/src/shared/ui/button';
@@ -176,13 +176,6 @@ export const SessionListPage: React.FC = () => {
         ) : (
           <div className="space-y-3">
             {filteredSessions.map((session) => {
-              const issueCount = session.workstations.filter(
-                (w) =>
-                  w.preflight_status === 'WARNING' ||
-                  w.preflight_status === 'FAILED' ||
-                  w.policy_state === 'FAILED' ||
-                  w.connection_status === 'OFFLINE',
-              ).length;
               const isCompleted =
                 session.status === 'FINISHED' || session.status === 'NORMAL';
 
@@ -215,16 +208,9 @@ export const SessionListPage: React.FC = () => {
                             <span>Phòng: <strong className="text-text font-medium">{session.room_id}</strong></span>
                           </div>
 
-                          <div className="flex items-center gap-1.5 font-mono">
-                            <span className={cn('w-2 h-2 rounded-full shrink-0', issueCount > 0 ? 'bg-warning' : isCompleted ? 'bg-text-subtle' : 'bg-success')} />
-                            <span className="text-text font-medium">{session.workstations.length} máy</span>
-                            {issueCount > 0 && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-warning-soft text-warning-dark border border-warning/30 font-bold text-[11px]">
-                                <AlertTriangle className="w-3 h-3 text-warning-dark" />
-                                {issueCount} lỗi
-                              </span>
-                            )}
-                          </div>
+                          <span className="font-mono text-text-muted">
+                            {session.agent_count ?? session.workstations.length} máy
+                          </span>
                         </div>
                       </div>
 

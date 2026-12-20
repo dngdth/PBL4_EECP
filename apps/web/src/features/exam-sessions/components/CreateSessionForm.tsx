@@ -2,16 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { 
   Building2, 
-  Network, 
-  Monitor, 
   ShieldAlert, 
-  Check, 
-  Plus, 
   PlusCircle,
-  Layers, 
-  ArrowLeft,
-  ChevronRight,
-  ShieldCheck,
   Users
 } from 'lucide-react';
 import { Button } from '@/src/shared/ui/button';
@@ -27,17 +19,12 @@ import {
 import { AgentSelector, listAgents } from '@/src/features/workstations';
 import { listUsers, UserAccount } from '@/src/features/auth';
 
-const DEFAULT_WORKSTATIONS = [
-  'PC01', 'PC02', 'PC03', 'PC04', 'PC05', 'PC06',
-  'PC07', 'PC08', 'PC09', 'PC10', 'PC11', 'PC12'
-];
-
 export const CreateSessionForm: React.FC = () => {
   const navigate = useNavigate();
 
   // Basic Info
   const [name, setName] = useState<string>('');
-  const [roomId, setRoomId] = useState<string>('A101');
+  const [roomId, setRoomId] = useState<string>('');
 
   // Policy Profile State
   const [policyProfiles, setPolicyProfiles] = useState<PolicyProfile[]>([]);
@@ -45,10 +32,10 @@ export const CreateSessionForm: React.FC = () => {
   const [isProfilesLoading, setIsProfilesLoading] = useState<boolean>(true);
   const [isCreateProfileModalOpen, setIsCreateProfileModalOpen] = useState<boolean>(false);
 
-  // Workstations / Agents State
+  // Workstations / Agents State (NEVER pre-select fake PC01–PC12 sample machines)
   const [agents, setAgents] = useState<Agent[]>([]);
   const [isAgentsLoading, setIsAgentsLoading] = useState<boolean>(true);
-  const [selectedWorkstations, setSelectedWorkstations] = useState<string[]>(DEFAULT_WORKSTATIONS);
+  const [selectedWorkstations, setSelectedWorkstations] = useState<string[]>([]);
 
   // Examiners Assignment State
   const [examiners, setExaminers] = useState<UserAccount[]>([]);
@@ -224,7 +211,7 @@ export const CreateSessionForm: React.FC = () => {
           <div className="lg:col-span-8 space-y-6">
             {/* Section 1: Thông tin cơ bản */}
             <div className="bg-surface border border-border rounded p-5 sm:p-6 space-y-4 shadow-2xs">
-              <h2 className="text-sm uppercase tracking-wider font-bold text-text-muted flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-text flex items-center gap-2">
                 <Building2 className="w-4 h-4 text-primary" />
                 <span>Thông tin ca thi</span>
               </h2>
@@ -279,7 +266,7 @@ export const CreateSessionForm: React.FC = () => {
 
             {/* Section 4: Phân công Giám thị */}
             <div className="bg-surface border border-border rounded p-5 sm:p-6 space-y-3 shadow-2xs">
-              <h2 className="text-sm uppercase tracking-wider font-bold text-text-muted flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-text flex items-center gap-2">
                 <Users className="w-4 h-4 text-primary" />
                 <span>Phân công Giám thị phụ trách (tùy chọn)</span>
               </h2>

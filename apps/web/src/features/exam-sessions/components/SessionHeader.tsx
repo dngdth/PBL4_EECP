@@ -127,13 +127,6 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
               ) : null
             )}
 
-            {session.status === 'DEPLOYING' && (
-              <div className="flex-1 sm:flex-initial justify-center px-3 py-1.5 bg-primary-soft text-primary border border-primary/30 rounded text-xs font-sans font-bold uppercase tracking-wider flex items-center gap-1.5 select-none">
-                <span className="w-2 h-2 rounded-full bg-primary animate-pulse shrink-0" />
-                <span className="truncate">{UI_LABELS.status.deploying}...</span>
-              </div>
-            )}
-
             {session.status === 'PREFLIGHT' && actions.canDeployPolicy && (
               <Button
                 variant="secondary"

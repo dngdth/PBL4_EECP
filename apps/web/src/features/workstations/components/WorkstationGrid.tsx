@@ -8,7 +8,7 @@ import {
   ChevronRight,
   ShieldAlert,
 } from 'lucide-react';
-import { Workstation } from '@/src/domain';
+import { SessionStatus, Workstation } from '@/src/domain';
 import { WorkstationCard } from './WorkstationCard';
 import { ConnectionStatusBadge, PreflightStatusBadge } from './WorkstationStatusBadge';
 import { cn } from '@/src/shared/lib/cn';
@@ -18,6 +18,7 @@ import type { AgentEventStats } from '@/src/features/alerts';
 
 export interface WorkstationGridProps {
   workstations: Workstation[];
+  sessionStatus?: SessionStatus;
   onInspectWorkstation: (ws: Workstation) => void;
   onRefresh?: () => void;
   eventCountsByAgent?: Record<string, AgentEventStats>;
@@ -60,6 +61,7 @@ function getConnectionStatus(ws: Workstation) {
 
 export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
   workstations = [],
+  sessionStatus,
   onInspectWorkstation,
   eventCountsByAgent = {},
 }) => {
@@ -113,6 +115,7 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
     () => workstations.filter((ws) => (eventCountsByAgent[ws.id]?.total || 0) > 0).length,
     [workstations, eventCountsByAgent],
   );
+  const hasAnyEvents = withEventsCount > 0;
   const hasAnyPreflightChecks = useMemo(
     () =>
       workstations.some((ws) => {
@@ -170,7 +173,7 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
       {/* Header: Title with count + Concise plain-text connection breakdown */}
       <div className="px-4 sm:px-5 py-3 border-b border-border bg-surface flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <div className="flex items-center gap-2 shrink-0">
-          <h2 className="font-sans font-bold text-sm uppercase tracking-wider text-text">
+          <h2 className="font-sans font-semibold text-sm text-text">
             {UI_LABELS.workstations.title} ({totalCount})
           </h2>
         </div>
@@ -306,6 +309,7 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
               <WorkstationCard
                 key={ws.id}
                 workstation={ws}
+                sessionStatus={sessionStatus}
                 onInspect={onInspectWorkstation}
                 eventStats={eventCountsByAgent[ws.id]}
               />
@@ -323,7 +327,9 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
                     {hasAnyPreflightChecks && (
                       <th className="py-2.5 px-3 whitespace-nowrap">Tiêu chí</th>
                     )}
-                    <th className="py-2.5 px-3 whitespace-nowrap">Sự kiện</th>
+                    {hasAnyEvents && (
+                      <th className="py-2.5 px-3 whitespace-nowrap">Sự kiện</th>
+                    )}
                     <th className="py-2.5 px-3 whitespace-nowrap">Phản hồi</th>
                     <th className="py-2.5 px-3 text-right whitespace-nowrap w-[88px]">Thao tác</th>
                   </tr>
@@ -439,25 +445,27 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
                           </td>
                         )}
 
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          {stats && stats.total > 0 ? (
-                            <span
-                              className={cn(
-                                'inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border',
-                                stats.critical > 0
-                                  ? 'bg-error-soft text-error-dark border-error/30'
-                                  : stats.warning > 0
-                                    ? 'bg-warning-soft text-warning-dark border-warning/30'
-                                    : 'bg-surface-subtle text-text-muted border-border',
-                              )}
-                            >
-                              <ShieldAlert className="w-3 h-3" />
-                              {stats.total}
-                            </span>
-                          ) : (
-                            <span className="text-text-subtle">—</span>
-                          )}
-                        </td>
+                        {hasAnyEvents && (
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            {stats && stats.total > 0 ? (
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border',
+                                  stats.critical > 0
+                                    ? 'bg-error-soft text-error-dark border-error/30'
+                                    : stats.warning > 0
+                                      ? 'bg-warning-soft text-warning-dark border-warning/30'
+                                      : 'bg-surface-subtle text-text-muted border-border',
+                                )}
+                              >
+                                <ShieldAlert className="w-3 h-3" />
+                                {stats.total}
+                              </span>
+                            ) : (
+                              <span className="text-text-subtle">—</span>
+                            )}
+                          </td>
+                        )}
 
                         <td className="py-3 px-3 text-text-muted text-xs whitespace-nowrap">
                           <span className="flex items-center gap-1">

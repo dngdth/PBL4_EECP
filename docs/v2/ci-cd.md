@@ -19,7 +19,7 @@ với `permissions: contents: read`, `concurrency` tự động hủy run cũ tr
 | `python-lint` | `ubuntu-latest` | `uv lock --check`, `uv sync --all-packages --frozen`, `uv run ruff check .` |
 | `python-tests-linux` | `ubuntu-latest` + `postgres:17-alpine` + `redis:7.4-alpine` | Chạy migration PostgreSQL 2 lần (fresh + idempotent), `require_schema()` + `health()`, toàn bộ unit tests (`apps/api/test/unit`) và integration tests (`apps/api/test/integration`) bao gồm Gateway WSS loopback, Agent vertical slice, RBAC, Screen pipeline và external PostgreSQL/Redis tests |
 | `agent-windows-tests` | `windows-latest` | Xác nhận `uv sync --all-packages --frozen` (bao gồm `pywin32`), chạy toàn bộ unit tests trên Windows gồm Named Pipe IPC (`test_named_pipe_transport_windows.py`), Agent Client/Service split và Windows enforcement adapters |
-| `web-frontend` | `ubuntu-latest` (Node 24) | `npm ci`, `npm run lint` (`tsc --noEmit`), `npm run build` (`tsc -b && vite build`) trong `apps/web` |
+| `web-frontend` | `ubuntu-latest` (Node 24) | `npm ci`, `npm run test` (`node:test` + `tsx`), `npm run lint` (`tsc --noEmit`), `npm run build` (`tsc -b && vite build`) trong `apps/web` |
 | `docker-compose-check` | `ubuntu-latest` | Sinh `.env` + self-signed cert tạm thời tại runtime, kiểm tra `docker compose config --quiet` cho cả `compose.yaml` và `compose.yaml + compose.gateway-server.yaml --profile gateway`, kiểm tra cấu hình Nginx `backend-tls.conf` và `apps/web/nginx.conf`, build & smoke-test 3 Docker images (`eecp-api`, `eecp-gateway`, `eecp-web`) |
 
 ### Phạm vi CI không thay thế được

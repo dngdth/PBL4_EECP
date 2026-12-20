@@ -137,7 +137,7 @@ jobs:
         run: uv run pytest apps/api/test/unit -ra
 
   web-frontend:
-    name: Frontend Type-Check & Build
+    name: Frontend Test, Type-Check & Build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -156,6 +156,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Run unit tests (node:test + tsx)
+        run: npm run test
 
       - name: Type-check (tsc --noEmit)
         run: npm run lint

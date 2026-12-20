@@ -35,8 +35,8 @@ export const CompletedSummaryCard: React.FC<CompletedSummaryCardProps> = ({
             </h3>
             <p className="text-xs text-text-muted mt-0.5 font-sans">
               {restorationComplete
-                ? 'Các máy trạm đã xác nhận hoàn nguyên chính sách.'
-                : 'Máy chưa xác nhận hoàn nguyên có thể vẫn đang áp dụng chính sách của ca thi.'}
+                ? 'Các máy trạm đã xác nhận khôi phục cấu hình sau ca thi.'
+                : 'Máy chưa xác nhận khôi phục cấu hình có thể vẫn đang áp dụng chính sách của ca thi.'}
             </p>
           </div>
         </div>
@@ -55,7 +55,7 @@ export const CompletedSummaryCard: React.FC<CompletedSummaryCardProps> = ({
 
           <div className="flex items-center gap-1.5 text-text-muted">
             <ShieldCheck className="w-3.5 h-3.5 text-primary" />
-            <span>Chính sách: <strong className="text-text font-mono">{restorationComplete ? 'Đã hoàn nguyên' : 'Chờ hoàn nguyên'}</strong></span>
+            <span>Cấu hình: <strong className="text-text font-mono">{restorationComplete ? 'Đã khôi phục' : 'Chờ khôi phục'}</strong></span>
           </div>
           {!restorationComplete && !session.gateway_id && onRetryRestore && (
             <Button size="sm" variant="outline" onClick={onRetryRestore} isLoading={isRetrying}>

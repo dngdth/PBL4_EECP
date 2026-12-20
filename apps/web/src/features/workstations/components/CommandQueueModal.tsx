@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Terminal, RefreshCw, CheckCircle2, Clock, AlertTriangle, FileCode } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Terminal, RefreshCw } from 'lucide-react';
 import { CommandItem } from '@/src/domain';
 import { Modal } from '@/src/shared/ui/modal';
 import { Button } from '@/src/shared/ui/button';
@@ -24,35 +24,45 @@ export const CommandQueueModal: React.FC<CommandQueueModalProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
-  const fetchCommands = async (silent = false) => {
+  const fetchCommands = useCallback(async (silent = false) => {
     if (!targetId) return;
+    const reqId = ++requestIdRef.current;
     if (!silent) setIsRefreshing(true);
     setErrorMsg(null);
     try {
       const data = await listTargetCommands(targetId);
+      if (reqId !== requestIdRef.current) return;
       setCommands(data);
     } catch (err: any) {
+      if (reqId !== requestIdRef.current) return;
       setErrorMsg(err.message || 'Không thể lấy hàng đợi lệnh của thiết bị.');
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (reqId === requestIdRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
-  };
+  }, [targetId]);
 
   useEffect(() => {
     if (isOpen && targetId) {
+      setCommands([]);
       setIsLoading(true);
-      fetchCommands(false);
+      void fetchCommands(false);
     }
-  }, [isOpen, targetId]);
+    return () => {
+      requestIdRef.current += 1;
+    };
+  }, [isOpen, targetId, fetchCommands]);
 
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
       title={`Hàng đợi lệnh: ${targetId} (${targetType})`}
-      description="Danh sách các bản tin chỉ thị điều phối môi trường được phát từ máy chủ xuống Gateway/Agent."
+      description="Danh sách lệnh được gửi từ máy chủ xuống Gateway hoặc máy trạm."
       maxWidth="lg"
     >
       <div className="space-y-4">

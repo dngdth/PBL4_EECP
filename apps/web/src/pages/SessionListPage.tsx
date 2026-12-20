@@ -177,7 +177,11 @@ export const SessionListPage: React.FC = () => {
           <div className="space-y-3">
             {filteredSessions.map((session) => {
               const issueCount = session.workstations.filter(
-                (w) => w.status === 'WARNING' || w.status === 'FAILED'
+                (w) =>
+                  w.preflight_status === 'WARNING' ||
+                  w.preflight_status === 'FAILED' ||
+                  w.policy_state === 'FAILED' ||
+                  w.connection_status === 'OFFLINE',
               ).length;
               const isCompleted =
                 session.status === 'FINISHED' || session.status === 'NORMAL';

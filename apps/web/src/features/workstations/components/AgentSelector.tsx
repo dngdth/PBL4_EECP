@@ -122,7 +122,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
       {/* Real Agents Grid (if registered on backend) */}
       {isLoading ? (
         <div className="p-3 bg-surface-subtle border border-border rounded text-xs text-text-muted animate-pulse">
-          Đang kết nối danh sách máy trạm (Agent Daemon)...
+          Đang tải danh sách máy trạm...
         </div>
       ) : agents.length > 0 ? (
         <div className="space-y-2">

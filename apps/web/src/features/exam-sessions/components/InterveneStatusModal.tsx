@@ -52,17 +52,17 @@ const AVAILABLE_STATUSES: Array<{
   },
   {
     status: 'FINISHED',
-    description: 'Kết thúc ca thi và chuẩn bị tiến hành hoàn nguyên máy trạm',
+    description: 'Kết thúc ca thi và chuẩn bị khôi phục cấu hình máy trạm',
     badgeClass: 'bg-surface-subtle text-text-muted border-border',
   },
   {
     status: 'RESTORING',
-    description: 'Đang gửi lệnh hoàn nguyên môi trường máy trạm về ban đầu',
+    description: 'Đang gửi lệnh khôi phục cấu hình máy trạm về ban đầu',
     badgeClass: 'bg-primary-soft text-primary border-primary/30',
   },
   {
     status: 'NORMAL',
-    description: 'Môi trường phòng máy đã hoàn nguyên hoàn tất về mặc định',
+    description: 'Cấu hình phòng máy đã khôi phục về mặc định',
     badgeClass: 'bg-surface-subtle text-text-muted border-border',
   },
 ];

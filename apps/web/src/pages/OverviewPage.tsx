@@ -73,9 +73,9 @@ export const OverviewPage: React.FC = () => {
 
   const allWorkstations = sessions.flatMap((s) => s.workstations);
   const totalWorkstations = allWorkstations.length;
-  const readyWorkstations = allWorkstations.filter((w) => w.status === 'READY' || w.status === 'ONLINE').length;
-  const warningWorkstations = allWorkstations.filter((w) => w.status === 'WARNING' || w.status === 'DEGRADED').length;
-  const failedWorkstations = allWorkstations.filter((w) => w.status === 'FAILED' || w.status === 'OFFLINE').length;
+  const readyWorkstations = allWorkstations.filter((w) => w.preflight_status === 'PASSED').length;
+  const warningWorkstations = allWorkstations.filter((w) => w.preflight_status === 'WARNING' || w.connection_status === 'DEGRADED').length;
+  const failedWorkstations = allWorkstations.filter((w) => w.preflight_status === 'FAILED' || w.policy_state === 'FAILED' || w.connection_status === 'OFFLINE').length;
 
   const aggregatedActivities = sessions
     .flatMap((s) => s.activity_log || [])
@@ -242,9 +242,9 @@ export const OverviewPage: React.FC = () => {
               ) : (
                 sessions.map((sess) => {
                   const totalWs = sess.workstations.length;
-                  const readyWs = sess.workstations.filter((w) => w.status === 'READY').length;
-                  const warnWs = sess.workstations.filter((w) => w.status === 'WARNING').length;
-                  const failWs = sess.workstations.filter((w) => w.status === 'FAILED').length;
+                  const readyWs = sess.workstations.filter((w) => w.preflight_status === 'PASSED').length;
+                  const warnWs = sess.workstations.filter((w) => w.preflight_status === 'WARNING' || w.connection_status === 'DEGRADED').length;
+                  const failWs = sess.workstations.filter((w) => w.preflight_status === 'FAILED' || w.policy_state === 'FAILED' || w.connection_status === 'OFFLINE').length;
                   const isCompleted =
                     sess.status === 'FINISHED' || sess.status === 'NORMAL';
 

@@ -67,13 +67,15 @@ export const WorkstationsPage: React.FC = () => {
   // Convert Agent to Workstation ViewModel for Grid
   const workstations: Workstation[] = useMemo(() => {
     return agents.map((agent) => {
+      const conn = agent.presence_health || agent.status || 'UNKNOWN';
       return {
         id: agent.id,
-        ip: agent.ip_address || 'unknown',
-        status: agent.presence_health || agent.status || 'UNKNOWN',
+        ip: agent.ip_address || '',
+        status: conn,
+        connection_status: conn,
         preflight_status: 'UNKNOWN',
         last_heartbeat: agent.last_seen || '',
-        agent_version: agent.agent_version || 'unknown',
+        agent_version: agent.agent_version || '',
         gateway_id: agent.gateway_id,
         service_health: agent.service_health,
         active_policy_hash: agent.active_policy_hash,
@@ -88,12 +90,17 @@ export const WorkstationsPage: React.FC = () => {
   }, [workstations, inspectingWorkstationId]);
 
   const onlineCount = useMemo(
-    () => workstations.filter((w) => w.status === 'ONLINE' || w.status === 'READY' || w.status === 'DEGRADED').length,
-    [workstations]
+    () =>
+      workstations.filter(
+        (w) =>
+          w.connection_status === 'ONLINE' ||
+          w.connection_status === 'DEGRADED',
+      ).length,
+    [workstations],
   );
   const offlineCount = useMemo(
-    () => workstations.filter((w) => w.status === 'OFFLINE' || w.status === 'FAILED' || w.status === 'UNKNOWN').length,
-    [workstations]
+    () => workstations.filter((w) => w.connection_status === 'OFFLINE').length,
+    [workstations],
   );
 
   return (

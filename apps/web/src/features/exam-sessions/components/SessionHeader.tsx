@@ -3,6 +3,7 @@ import { RefreshCw, Send, Play, ShieldAlert, StopCircle, CheckCircle2, DoorOpen,
 import { Link } from 'react-router-dom';
 import { Button } from '@/src/shared/ui/button';
 import { SessionStatusBadge } from './SessionStatusBadge';
+import { getSessionHeaderActions } from '../model/lifecycle';
 import { ExamSession } from '@/src/domain';
 import { UI_LABELS } from '@/src/shared/config/labels';
 
@@ -29,9 +30,12 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
   onOpenInterveneModal,
   isStarting = false,
 }) => {
-  const isCompleted =
-    session.status === 'FINISHED' ||
-    session.status === 'NORMAL';
+  const actions = getSessionHeaderActions({
+    status: session.status,
+    gatewayId: session.gateway_id,
+    hasPolicy: Boolean(session.policy),
+  });
+  const isCompleted = actions.isCompleted;
 
   return (
     <header className="bg-surface border-b border-border shadow-2xs shrink-0">
@@ -55,7 +59,7 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
           {/* Left: Identity, Title, Status & Key Operational Badges */}
           <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3.5 min-w-0">
             <div className="flex items-center gap-2.5 min-w-0">
-              <h1 className="text-lg sm:text-xl font-bold tracking-tight text-text truncate">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-text break-words leading-snug">
                 {session.name}
               </h1>
             </div>
@@ -85,21 +89,21 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
               {UI_LABELS.session.refresh}
             </Button>
 
-            {onOpenInterveneModal && (
+            {onOpenInterveneModal && actions.canIntervene && (
               <Button
                 variant="outline"
                 size="sm"
                 onClick={onOpenInterveneModal}
                 leftIcon={<SlidersHorizontal className="w-3.5 h-3.5 text-text-muted" />}
                 className="flex-1 sm:flex-initial justify-center text-text-muted hover:text-text"
-                title="Can thiệp / Đổi trạng thái thủ công"
+                title="Chuyển trạng thái thủ công (chỉ ca thi không qua Gateway)"
               >
                 Can thiệp
               </Button>
             )}
 
             {session.status === 'CREATED' && (
-              session.policy ? (
+              actions.canMarkReady ? (
                 <Button
                   variant="primary"
                   size="sm"
@@ -110,7 +114,7 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
                 >
                   Đánh dấu sẵn sàng
                 </Button>
-              ) : (
+              ) : actions.canDeployPolicy ? (
                 <Button
                   variant="primary"
                   size="sm"
@@ -120,7 +124,7 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
                 >
                   {UI_LABELS.session.deployPolicy}
                 </Button>
-              )
+              ) : null
             )}
 
             {session.status === 'DEPLOYING' && (
@@ -130,17 +134,31 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
               </div>
             )}
 
-            {session.status === 'PREFLIGHT' && (
+            {session.status === 'PREFLIGHT' && actions.canDeployPolicy && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={onOpenDeployModal}
+                leftIcon={<Send className="w-3.5 h-3.5 text-primary" />}
+                className="hidden sm:inline-flex justify-center"
+              >
+                {UI_LABELS.session.deployPolicy}
+              </Button>
+            )}
+
+            {actions.canForceStart && (
               <>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={onOpenDeployModal}
-                  leftIcon={<Send className="w-3.5 h-3.5 text-primary" />}
-                  className="hidden sm:inline-flex justify-center"
-                >
-                  {UI_LABELS.session.deployPolicy}
-                </Button>
+                {actions.canDeployPolicy && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onOpenDeployModal}
+                    leftIcon={<Send className="w-3.5 h-3.5 text-primary" />}
+                    className="hidden sm:inline-flex justify-center"
+                  >
+                    {UI_LABELS.session.deployPolicy}
+                  </Button>
+                )}
                 <Button
                   variant="primary"
                   size="sm"
@@ -154,7 +172,7 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
               </>
             )}
 
-            {session.status === 'READY' && (
+            {actions.canStartNormally && (
               <Button
                 variant="primary"
                 size="sm"
@@ -167,14 +185,7 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
               </Button>
             )}
 
-            {session.status === 'RUNNING' && (
-              <div className="hidden sm:flex items-center px-3 py-1.5 bg-success-soft text-success-dark border border-success/30 rounded text-xs font-sans font-bold uppercase tracking-wider gap-1.5 select-none">
-                <span className="w-2 h-2 rounded-full bg-success animate-pulse shrink-0" />
-                <span className="truncate">{UI_LABELS.session.activeExam}</span>
-              </div>
-            )}
-
-            {!isCompleted && onFinishExam && (
+            {actions.canFinish && onFinishExam && (
               <Button
                 variant="outline"
                 size="sm"

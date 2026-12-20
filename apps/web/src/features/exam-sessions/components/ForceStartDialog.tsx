@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ShieldAlert, Play, AlertTriangle } from 'lucide-react';
 import { Modal } from '@/src/shared/ui/modal';
 import { Button } from '@/src/shared/ui/button';
-import { forceStartSession } from '../services/sessionApi';
+import { forceStartSession, startSession } from '../services/sessionApi';
 import { ExamSession } from '@/src/domain';
 import { UI_LABELS } from '@/src/shared/config/labels';
 
@@ -26,10 +26,18 @@ export const ForceStartDialog: React.FC<ForceStartDialogProps> = ({
   const nonReadyCount = session.workstations.filter((w) => w.status !== 'READY').length;
 
   const handleConfirm = async () => {
+    const isPipeline = session.gateway_id !== null;
+    if (session.status !== 'READY' && !reason.trim()) {
+      setErrorMsg('Vui lòng nhập lý do trước khi bắt đầu ca thi khi còn cảnh báo.');
+      return;
+    }
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const res = await forceStartSession(session.id, reason, session.gateway_id !== null);
+      const res =
+        session.status === 'READY'
+          ? await startSession(session.id, isPipeline)
+          : await forceStartSession(session.id, reason.trim(), isPipeline);
       onSuccess(res.session);
       onClose();
     } catch (err: any) {
@@ -43,7 +51,7 @@ export const ForceStartDialog: React.FC<ForceStartDialogProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={session.status === 'READY' ? 'Xác nhận bắt đầu ca thi' : 'Bắt đầu cưỡng chế ca thi'}
+      title={session.status === 'READY' ? 'Xác nhận bắt đầu ca thi' : 'Bắt đầu ca thi khi còn cảnh báo'}
       description={`Ca thi: ${session.name} (${session.id})`}
       maxWidth="sm"
     >
@@ -62,7 +70,7 @@ export const ForceStartDialog: React.FC<ForceStartDialogProps> = ({
               <span>Cảnh báo tiền kiểm ({nonReadyCount} máy chưa sẵn sàng)</span>
             </div>
             <p className="text-xs">
-              Hiện có {nonReadyCount} máy trạm đang ở trạng thái Cảnh báo hoặc Lỗi. Việc cưỡng chế bắt đầu sẽ chuyển thẳng sang giai đoạn thi.
+              Hiện có {nonReadyCount} máy trạm chưa sẵn sàng. Xác nhận sẽ bắt đầu ca thi ngay và bỏ qua các cảnh báo hiện tại.
             </p>
           </div>
         ) : (
@@ -74,7 +82,7 @@ export const ForceStartDialog: React.FC<ForceStartDialogProps> = ({
         {session.status !== 'READY' && (
           <div>
             <label className="text-xs font-sans font-bold uppercase tracking-wider text-text-muted block mb-1">
-              Lý do cưỡng chế (Ghi nhận nhật ký giám thị)
+              Lý do bắt đầu sớm (ghi vào nhật ký ca thi)
             </label>
             <textarea
               value={reason}

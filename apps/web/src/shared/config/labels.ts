@@ -1,4 +1,10 @@
-import { SessionStatus, WorkstationStatus, PreflightStatus } from '@/src/domain';
+import {
+  SessionStatus,
+  WorkstationStatus,
+  WorkstationConnectionStatus,
+  PreflightStatus,
+  PolicyComplianceState,
+} from '@/src/domain';
 
 export const SESSION_STATUS_LABELS: Record<SessionStatus, string> = {
   CREATED: 'Đã tạo',
@@ -8,7 +14,7 @@ export const SESSION_STATUS_LABELS: Record<SessionStatus, string> = {
   DEGRADED: 'Cảnh báo',
   RUNNING: 'Đang thi',
   FINISHED: 'Đã kết thúc',
-  RESTORING: 'Đang hoàn nguyên',
+  RESTORING: 'Đang khôi phục cấu hình',
   NORMAL: 'Hoàn tất',
 };
 
@@ -18,9 +24,31 @@ export const WORKSTATION_STATUS_LABELS: Record<WorkstationStatus, string> = {
   FAILED: 'Lỗi',
   PENDING: 'Đang chờ',
   ONLINE: 'Trực tuyến',
-  DEGRADED: 'Cảnh báo',
+  DEGRADED: 'Hoạt động không ổn định',
   OFFLINE: 'Ngoại tuyến',
-  UNKNOWN: 'Không rõ',
+  UNKNOWN: 'Chưa có thông tin',
+};
+
+export const CONNECTION_STATUS_LABELS: Record<WorkstationConnectionStatus, string> = {
+  ONLINE: 'Trực tuyến',
+  DEGRADED: 'Không ổn định',
+  OFFLINE: 'Ngoại tuyến',
+  UNKNOWN: 'Chưa có thông tin',
+};
+
+export const SERVICE_HEALTH_LABELS: Record<'HEALTHY' | 'DEGRADED' | 'UNAVAILABLE', string> = {
+  HEALTHY: 'Hoạt động tốt',
+  DEGRADED: 'Không ổn định',
+  UNAVAILABLE: 'Không phản hồi',
+};
+
+export const POLICY_STATE_LABELS: Record<PolicyComplianceState, string> = {
+  COMPLIANT: 'Đã áp dụng',
+  NON_COMPLIANT: 'Chưa đúng cấu hình',
+  PENDING: 'Đang chờ máy xác nhận',
+  FAILED: 'Chưa áp dụng được',
+  NOT_APPLICABLE: 'Chưa thiết lập',
+  UNKNOWN: 'Chưa có thông tin',
 };
 
 export const GATEWAY_STATUS_LABELS: Record<'ONLINE' | 'DEGRADED' | 'OFFLINE', string> = {
@@ -32,7 +60,7 @@ export const GATEWAY_STATUS_LABELS: Record<'ONLINE' | 'DEGRADED' | 'OFFLINE', st
 export const PREFLIGHT_STATUS_LABELS: Record<PreflightStatus, string> = {
   PASSED: 'Đạt',
   WARNING: 'Cảnh báo',
-  FAILED: 'Lỗi',
+  FAILED: 'Không đạt',
   PENDING: 'Đang chờ',
   UNKNOWN: 'Chưa kiểm tra',
 };
@@ -68,7 +96,7 @@ export const UI_LABELS = {
     deployPolicy: 'Triển khai chính sách',
     modifyPolicy: 'Sửa chính sách',
     startExam: 'Bắt đầu thi',
-    forceStart: 'Bắt đầu cưỡng chế',
+    forceStart: 'Bắt đầu ngay',
     activeExam: 'Đang thi',
     actions: 'Thao tác',
   },
@@ -89,11 +117,11 @@ export const UI_LABELS = {
     blockedWeb: 'Chặn web cấm',
     blockedApps: 'Chặn ứng dụng cấm',
     blockUsb: 'Chặn USB lưu trữ',
-    queued: 'Đang chờ gửi lệnh',
-    awaitingAck: 'Đang phát lệnh & chờ xác nhận',
-    ackSucceeded: 'Đã xác nhận & thực thi',
-    degraded: 'Cảnh báo / Lỗi chính sách',
-    acknowledged: 'Đã xác nhận & thực thi',
+    queued: 'Chờ gửi xuống máy trạm',
+    awaitingAck: 'Đang chờ máy xác nhận',
+    ackSucceeded: 'Đã áp dụng trên tất cả máy',
+    degraded: 'Có máy chưa áp dụng được',
+    acknowledged: 'Đã áp dụng',
     dispatching: 'Đang gửi lệnh',
     notDeployed: 'Chưa triển khai',
     details: 'Chi tiết →',
@@ -101,8 +129,8 @@ export const UI_LABELS = {
     noPolicy: 'Chưa có chính sách',
     noPolicyDesc: 'Cần triển khai chính sách trước khi kiểm tra máy trạm.',
     deploy: 'Triển khai',
-    targetGateway: 'Gateway đích',
-    policyHash: 'Mã chính sách (Hash)',
+    targetGateway: 'Gateway phòng',
+    policyHash: 'Mã kiểm tra chính sách',
     allowedProcesses: 'Tiến trình cho phép',
     deniedProcesses: 'Tiến trình cấm tự động tắt',
     lastAck: 'Xác nhận lần cuối',
@@ -125,8 +153,8 @@ export const UI_LABELS = {
     events: 'sự kiện',
     view: 'Xem',
     hide: 'Ẩn',
-    empty: 'Hệ thống đang chờ bản tin từ bộ điều phối lệnh...',
-    listening: 'Hệ thống đang chờ bản tin từ bộ điều phối...',
+    empty: 'Chưa có hoạt động nào được ghi nhận.',
+    listening: 'Chưa có hoạt động nào được ghi nhận.',
   },
   nav: {
     dashboard: 'Tổng quan',

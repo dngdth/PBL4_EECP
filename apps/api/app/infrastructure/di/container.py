@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 
 from app.application.security_audit import SecurityAuditService
 from app.application.use_cases.agents.management import (
@@ -113,7 +114,10 @@ def build_container(settings: Settings) -> Container:
         bind_agent_to_gateway=BindAgentToGateway(database.unit_of_work),
         resolve_gateway_for_agent=ResolveGatewayForAgent(database.unit_of_work),
         list_agents_for_gateway=ListAgentsForGateway(database.unit_of_work),
-        list_gateways=ListGateways(database.unit_of_work),
+        list_gateways=ListGateways(
+            database.unit_of_work,
+            offline_timeout=timedelta(seconds=settings.presence_ttl_seconds),
+        ),
         security_audit=SecurityAuditService(database.unit_of_work),
         record_gateway_delivery_failure=RecordGatewayDeliveryFailure(database.unit_of_work),
         create_user=CreateUser(database.unit_of_work, hash_password),

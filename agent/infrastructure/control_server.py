@@ -123,7 +123,7 @@ class AgentClient:
         )
 
     def set_service_health(
-        self, _service_health: ServiceHealth, _active_policy_hash: str | None
+        self, _service_health: ServiceHealth | None, _active_policy_hash: str | None
     ) -> None:
         return
 

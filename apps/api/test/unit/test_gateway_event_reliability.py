@@ -133,8 +133,12 @@ def test_slow_receipt_within_timeout_sends_once_without_duplicate_retry(tmp_path
 
         await flusher.start()
         try:
-            # Receipt arrives slower than initial_delay (0.1s) but well within receipt_timeout (2s)
-            await asyncio.sleep(0.35)
+            # Wait deterministically for all 10 initial sends, then sleep past initial_delay (0.1s)
+            # to prove zero duplicate retries happen within receipt_timeout (2s).
+            async with asyncio.timeout(5.0):
+                while len(uplink.sent) < 10:
+                    await asyncio.sleep(0.02)
+            await asyncio.sleep(0.25)
             assert len(uplink.sent) == 10
             assert flusher.events_retried == 0
             for i in range(10):

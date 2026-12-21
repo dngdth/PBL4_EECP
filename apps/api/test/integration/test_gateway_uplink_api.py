@@ -185,7 +185,13 @@ def test_gateway_uplink_registers_maps_routes_and_persists_ack(
                 time.sleep(0.01)
             assert events[0].correlation_id == command.correlation_id
 
-        gateways = client.get("/api/v2/gateways").json()
+        deadline = time.monotonic() + 2
+        while True:
+            gateways = client.get("/api/v2/gateways").json()
+            if gateways and gateways[0]["status"] == "OFFLINE":
+                break
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
         assert gateways[0]["gateway_id"] == "GW-A"
         assert gateways[0]["status"] == "OFFLINE"
         assert gateways[0]["connected_agent_count"] == 1

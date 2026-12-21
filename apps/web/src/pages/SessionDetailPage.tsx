@@ -33,7 +33,7 @@ import {
 import { listGateways, GatewayOperationalState } from '@/src/features/gateways/services/gatewayApi';
 import { PolicySummaryCard } from '@/src/features/security-policy';
 import { ActivityFeed, ActivityDetailModal } from '@/src/features/recent-activity';
-import { AlertPanel, mergeSecurityEvents } from '@/src/features/alerts';
+import { AlertPanel, countEventsByAgent, mergeSecurityEvents } from '@/src/features/alerts';
 import { useRealtimeRefresh } from '@/src/shared/api/realtime';
 import { Spinner } from '@/src/shared/ui/spinner';
 import { Modal } from '@/src/shared/ui/modal';
@@ -80,7 +80,14 @@ export const SessionDetailPage: React.FC = () => {
     return session.workstations.find((w) => w.id === inspectingWorkstationId) || null;
   }, [session, inspectingWorkstationId]);
 
-  // Remove FE-derived per-agent event count from grid cards (only used by AlertPanel now)
+  const eventCountsByAgent = useMemo(
+    () => countEventsByAgent(session?.security_events || []),
+    [session?.security_events],
+  );
+  const eventsLoadedCount = session?.security_events.length ?? 0;
+  const eventsTotalCount = session?.security_events_total ?? eventsLoadedCount;
+
+  // Background poll error banner for transient network/5xx errors only (401/403 clear data)
   const [stalePollWarning, setStalePollWarning] = useState<string | null>(null);
 
   // Auto-polling toggle for active phases
@@ -122,105 +129,132 @@ export const SessionDetailPage: React.FC = () => {
       const isBackground = Boolean(options?.isBackground);
       const forceResyncEvents = Boolean(options?.forceResyncEvents);
 
-      await sessionFlightRef.current.run(async () => {
-        if (!isBackground) setIsRefreshing(true);
-        if (!isBackground) setErrorMsg(null);
+      await sessionFlightRef.current.run(
+        async () => {
+          if (!isBackground) setIsRefreshing(true);
+          if (!isBackground) setErrorMsg(null);
 
-        try {
-          const data = await getSession(targetSessionId);
-          // Ignore response only if user navigated to a different session
-          if (activeSessionIdRef.current !== targetSessionId) return;
+          try {
+            const data = await getSession(targetSessionId);
+            // Ignore response only if user navigated to a different session
+            if (activeSessionIdRef.current !== targetSessionId) return;
 
-          setStalePollWarning(null);
-          setSession((prev) => {
-            // Force resync clears gap warning and re-anchors history offset to Backend offset=0 window
-            if (forceResyncEvents || !prev || prev.id !== data.id || prev.security_events.length === 0) {
-              historyOffsetRef.current = data.security_events.length;
-              setHasEventGap(false);
-              return data;
-            }
+            setStalePollWarning(null);
+            setSession((prev) => {
+              // Force resync clears gap warning and re-anchors history offset to Backend offset=0 window
+              if (forceResyncEvents || !prev || prev.id !== data.id || prev.security_events.length === 0) {
+                historyOffsetRef.current = data.security_events.length;
+                setHasEventGap(false);
+                return data;
+              }
 
-            // While load-more is in flight, update session metadata without racing history offsets
-            if (isLoadingMoreRef.current) {
+              // While load-more is in flight, update session metadata without racing history offsets
+              if (isLoadingMoreRef.current) {
+                return {
+                  ...data,
+                  security_events: prev.security_events,
+                  security_events_total: Math.max(
+                    data.security_events_total ?? 0,
+                    prev.security_events_total ?? prev.security_events.length,
+                  ),
+                };
+              }
+
+              const { items, has_gap } = mergeSecurityEvents(
+                prev.security_events,
+                data.security_events,
+                { mode: 'prepend' },
+              );
+              if (has_gap) {
+                historyOffsetRef.current = items.length;
+                setHasEventGap(true);
+              } else {
+                // Advance contiguous history offset only by genuinely new prepended items
+                const addedCount = items.length - prev.security_events.length;
+                historyOffsetRef.current = Math.max(historyOffsetRef.current + addedCount, data.security_events.length);
+              }
+              const serverTotal = data.security_events_total ?? items.length;
               return {
                 ...data,
-                security_events: prev.security_events,
-                security_events_total: Math.max(
-                  data.security_events_total ?? 0,
-                  prev.security_events_total ?? prev.security_events.length,
-                ),
+                security_events: items,
+                security_events_total: has_gap ? serverTotal : Math.max(serverTotal, items.length),
               };
+            });
+          } catch (err: any) {
+            if (activeSessionIdRef.current !== targetSessionId) return;
+            const statusCode =
+              err instanceof ApiError ? err.statusCode : (err?.statusCode ?? err?.status);
+            if (statusCode === 401 || statusCode === 403) {
+              // Never keep displaying stale monitoring data after auth expiration or revoked access
+              sessionFlightRef.current.reset();
+              gatewayFlightRef.current.reset();
+              setSession(null);
+              setGatewayState(null);
+              setStalePollWarning(null);
+              setInspectingWorkstationId(null);
+              setSelectedActivity(null);
+              setErrorMsg(
+                statusCode === 401
+                  ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
+                  : 'Bạn không có quyền truy cập ca thi này.',
+              );
+              return;
             }
-
-            const { items, has_gap } = mergeSecurityEvents(
-              prev.security_events,
-              data.security_events,
-              { mode: 'prepend' },
-            );
-            if (has_gap) {
-              historyOffsetRef.current = items.length;
-              setHasEventGap(true);
+            if (isBackground) {
+              setStalePollWarning('Không thể cập nhật dữ liệu mới nhất — đang hiển thị lần tải trước.');
             } else {
-              // Advance contiguous history offset only by genuinely new prepended items
-              const addedCount = items.length - prev.security_events.length;
-              historyOffsetRef.current = Math.max(historyOffsetRef.current + addedCount, data.security_events.length);
+              setErrorMsg(err.message || 'Không thể tải thông tin ca thi.');
             }
-            const serverTotal = data.security_events_total ?? items.length;
-            return {
-              ...data,
-              security_events: items,
-              security_events_total: has_gap ? serverTotal : Math.max(serverTotal, items.length),
-            };
-          });
-        } catch (err: any) {
-          if (activeSessionIdRef.current !== targetSessionId) return;
-          if (isBackground) {
-            setStalePollWarning('Không thể cập nhật dữ liệu mới nhất — đang hiển thị lần tải trước.');
-          } else {
-            setErrorMsg(err.message || 'Không thể tải thông tin ca thi.');
+          } finally {
+            if (activeSessionIdRef.current === targetSessionId) {
+              setIsLoading(false);
+              setIsRefreshing(false);
+            }
           }
-        } finally {
-          if (activeSessionIdRef.current === targetSessionId) {
-            setIsLoading(false);
-            setIsRefreshing(false);
-          }
-        }
-      });
+        },
+        { priority: isBackground ? 'background' : 'normal' },
+      );
     },
     [sessionId],
   );
 
   // Single-flight authoritative Gateway operational health from /api/v2/gateways (never mock)
   const gatewayId = session?.gateway_id || null;
-  const fetchGatewayState = useCallback(async () => {
-    if (!gatewayId) {
-      setGatewayState(null);
-      setGatewayStateNote(null);
-      gatewayForbiddenForRef.current = null;
-      return;
-    }
-    if (gatewayForbiddenForRef.current === gatewayId) {
-      return;
-    }
-    const targetSessionId = sessionId;
-    await gatewayFlightRef.current.run(async () => {
-      try {
-        const list = await listGateways();
-        if (activeSessionIdRef.current !== targetSessionId) return;
-        setGatewayState(list.find((gw) => gw.gateway_id === gatewayId) || null);
-        setGatewayStateNote(null);
-      } catch (err: unknown) {
-        if (activeSessionIdRef.current !== targetSessionId) return;
+  const fetchGatewayState = useCallback(
+    async (options?: { isBackground?: boolean }) => {
+      if (!gatewayId) {
         setGatewayState(null);
-        if (err instanceof ApiError && err.statusCode === 403) {
-          gatewayForbiddenForRef.current = gatewayId;
-          setGatewayStateNote('Không có quyền xem trạng thái Gateway');
-        } else {
-          setGatewayStateNote('Không thể cập nhật trạng thái Gateway');
-        }
+        setGatewayStateNote(null);
+        gatewayForbiddenForRef.current = null;
+        return;
       }
-    });
-  }, [gatewayId, sessionId]);
+      if (gatewayForbiddenForRef.current === gatewayId) {
+        return;
+      }
+      const targetSessionId = sessionId;
+      await gatewayFlightRef.current.run(
+        async () => {
+          try {
+            const list = await listGateways();
+            if (activeSessionIdRef.current !== targetSessionId) return;
+            setGatewayState(list.find((gw) => gw.gateway_id === gatewayId) || null);
+            setGatewayStateNote(null);
+          } catch (err: unknown) {
+            if (activeSessionIdRef.current !== targetSessionId) return;
+            setGatewayState(null);
+            if (err instanceof ApiError && err.statusCode === 403) {
+              gatewayForbiddenForRef.current = gatewayId;
+              setGatewayStateNote('Không có quyền xem trạng thái Gateway');
+            } else {
+              setGatewayStateNote('Không thể cập nhật trạng thái Gateway');
+            }
+          }
+        },
+        { priority: options?.isBackground ? 'background' : 'normal' },
+      );
+    },
+    [gatewayId, sessionId],
+  );
 
   const handleLoadMoreEvents = useCallback(async () => {
     if (!session || isLoadingMoreRef.current) return;
@@ -273,7 +307,7 @@ export const SessionDetailPage: React.FC = () => {
 
   useRealtimeRefresh(() => {
     void fetchSessionData({ isBackground: true });
-    void fetchGatewayState();
+    void fetchGatewayState({ isBackground: true });
   }, ['sessions', 'agents', 'commands', 'api']);
 
   // Auto-polling when deploying, preflight, running, or readiness phases (coalesced single-flight)
@@ -290,7 +324,7 @@ export const SessionDetailPage: React.FC = () => {
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') {
         void fetchSessionData({ isBackground: true });
-        void fetchGatewayState();
+        void fetchGatewayState({ isBackground: true });
       }
     }, intervalMs);
 
@@ -302,7 +336,7 @@ export const SessionDetailPage: React.FC = () => {
   const handleSessionUpdated = (updated: ExamSession) => {
     setSession((prev) => mergeMutatedSession(prev, updated));
     void fetchSessionData({ isBackground: true });
-    void fetchGatewayState();
+    void fetchGatewayState({ isBackground: true });
   };
 
   const handleMarkReady = async () => {
@@ -537,6 +571,9 @@ export const SessionDetailPage: React.FC = () => {
             <WorkstationGrid
               workstations={session.workstations}
               sessionStatus={session.status}
+              eventCountsByAgent={eventCountsByAgent}
+              eventsLoadedCount={eventsLoadedCount}
+              eventsTotalCount={eventsTotalCount}
               onInspectWorkstation={(ws) => setInspectingWorkstationId(ws.id)}
               onRefresh={() => void fetchSessionData({ isBackground: false })}
             />
@@ -609,6 +646,9 @@ export const SessionDetailPage: React.FC = () => {
             <WorkstationGrid
               workstations={session.workstations}
               sessionStatus={session.status}
+              eventCountsByAgent={eventCountsByAgent}
+              eventsLoadedCount={eventsLoadedCount}
+              eventsTotalCount={eventsTotalCount}
               onInspectWorkstation={(ws) => setInspectingWorkstationId(ws.id)}
               onRefresh={() => void fetchSessionData({ isBackground: false })}
             />
@@ -749,7 +789,11 @@ export const SessionDetailPage: React.FC = () => {
                 </dd>
               </div>
               <div className="p-2.5 bg-surface border border-border rounded-sm">
-                <dt className="text-text-muted">Máy trạm kết nối</dt>
+                <dt className="text-text-muted">
+                  {gatewayState.status === 'OFFLINE'
+                    ? 'Máy trạm (lần báo cáo cuối)'
+                    : 'Máy trạm kết nối'}
+                </dt>
                 <dd className="font-mono font-semibold text-text mt-0.5">
                   {gatewayState.connected_agent_count}
                 </dd>

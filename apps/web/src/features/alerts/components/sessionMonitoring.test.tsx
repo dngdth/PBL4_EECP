@@ -470,3 +470,88 @@ test('AgentSelector avoids fake PC batch buttons while keeping manual workstatio
   assert.match(html, /Nhập mã máy thủ công/);
   assert.match(html, /Thêm/);
 });
+
+test('WorkstationGrid restores HAS_EVENTS filter with explicit partial-data scope and no card event badge', () => {
+  const session = normalizeSession({
+    id: 'SES-GRID-EVENTS',
+    status: 'RUNNING',
+    agents: [
+      { id: 'AGT-001', status: 'ONLINE', presence_health: 'ONLINE', ip_address: '10.0.0.1' },
+      { id: 'AGT-002', status: 'ONLINE', presence_health: 'ONLINE', ip_address: '10.0.0.2' },
+    ],
+    workstations: {
+      'AGT-001': { readiness: 'READY' },
+      'AGT-002': { readiness: 'READY' },
+    },
+  });
+
+  const partialHtml = renderToStaticMarkup(
+    <WorkstationGrid
+      workstations={session.workstations}
+      sessionStatus="RUNNING"
+      eventCountsByAgent={{
+        'AGT-001': {
+          total: 3,
+          critical: 0,
+          warning: 3,
+          info: 0,
+          policy_violations: 3,
+          technical_alerts: 0,
+        },
+      }}
+      eventsLoadedCount={200}
+      eventsTotalCount={350}
+      onInspectWorkstation={() => {}}
+    />,
+  );
+  assert.match(partialHtml, /value="HAS_EVENTS"/);
+  assert.match(partialHtml, /Có sự kiện \(200\/350 đã tải\)/);
+  // Decorative event-count badge must remain absent from WorkstationCard
+  assert.doesNotMatch(partialHtml, /3 sự kiện/);
+
+  const fullHtml = renderToStaticMarkup(
+    <WorkstationGrid
+      workstations={session.workstations}
+      sessionStatus="RUNNING"
+      eventCountsByAgent={{
+        'AGT-001': {
+          total: 3,
+          critical: 0,
+          warning: 3,
+          info: 0,
+          policy_violations: 3,
+          technical_alerts: 0,
+        },
+      }}
+      eventsLoadedCount={3}
+      eventsTotalCount={3}
+      onInspectWorkstation={() => {}}
+    />,
+  );
+  assert.match(fullHtml, /<option value="HAS_EVENTS">Có sự kiện<\/option>/);
+});
+
+test('SessionEnvironmentCard removes outdated ListGateways bug note on ONLINE/OFFLINE mismatch', () => {
+  const html = renderToStaticMarkup(
+    <SessionEnvironmentCard
+      roomId="LAB-A"
+      gatewayId="GW-1"
+      gatewayState={{
+        gateway_id: 'GW-1',
+        room_id: 'LAB-A',
+        status: 'ONLINE',
+        version: '2.0.0',
+        last_seen: '2026-12-21T09:00:00Z',
+        connected_agent_count: 5,
+        backend_uplink_status: 'OFFLINE',
+        pending_event_count: 0,
+        oldest_pending_event_age: null,
+        last_flush_success_at: null,
+        last_flush_error: null,
+        buffer_status: 'ONLINE',
+      }}
+    />,
+  );
+  assert.match(html, /Mất kết nối máy chủ/);
+  assert.doesNotMatch(html, /ListGateways hiện chưa tự hết hạn/);
+});

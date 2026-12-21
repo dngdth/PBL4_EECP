@@ -104,32 +104,83 @@ test('P1-03: evidence scoping blocks cross-agent leakage and REPLAY on error/for
   );
 });
 
-test('P2-03: single-flight controller coalesces slow overlapping polls without starvation', async () => {
+test('P2-03: single-flight coalesces background polls without overwriting manual refresh or forceResync', async () => {
   const ctrl = createSingleFlightController();
-  const started: number[] = [];
+  const started: string[] = [];
+  const finished: string[] = [];
   let releaseFirst!: () => void;
+  let releaseResync!: () => void;
 
   const first = ctrl.run(
     () =>
       new Promise<void>((resolve) => {
-        started.push(1);
-        releaseFirst = resolve;
+        started.push('bg-1');
+        releaseFirst = () => {
+          finished.push('bg-1');
+          resolve();
+        };
       }),
+    { priority: 'background' },
   );
-  // Fire 3 overlapping ticks while first request is still slow/in-flight
-  const p2 = ctrl.run(async () => { started.push(2); });
-  const p3 = ctrl.run(async () => { started.push(3); });
-  const p4 = ctrl.run(async () => { started.push(4); });
+  // Fire overlapping background polls: coalesced to latest background tick
+  const bg2 = ctrl.run(async () => { started.push('bg-2'); finished.push('bg-2'); }, { priority: 'background' });
+  const bg3 = ctrl.run(async () => { started.push('bg-3'); finished.push('bg-3'); }, { priority: 'background' });
 
-  assert.deepEqual(started, [1]);
+  assert.deepEqual(started, ['bg-1']);
   assert.equal(ctrl.isInFlight(), true);
 
   releaseFirst();
-  await Promise.all([first, p2, p3, p4]);
-
-  // Coalesced into 1 active + 1 latest follow-up (tick 4), zero overlapping starvation
-  assert.deepEqual(started, [1, 4]);
+  await Promise.all([first, bg2, bg3]);
+  assert.deepEqual(started, ['bg-1', 'bg-3']);
   assert.equal(ctrl.isInFlight(), false);
+
+  // Manual forceResync queued during background poll MUST NOT be overwritten by later background poll
+  let resyncResolved = false;
+  let releaseBgActive!: () => void;
+  const activeBg = ctrl.run(
+    () =>
+      new Promise<void>((resolve) => {
+        started.push('bg-active');
+        releaseBgActive = resolve;
+      }),
+    { priority: 'background' },
+  );
+  const resyncPromise = ctrl
+    .run(
+      () =>
+        new Promise<void>((resolve) => {
+          started.push('resync');
+          releaseResync = () => {
+            finished.push('resync');
+            resolve();
+          };
+        }),
+      { priority: 'normal' },
+    )
+    .then(() => {
+      resyncResolved = true;
+    });
+  // Later background poll arrives after forceResync is queued
+  const lateBg = ctrl.run(
+    async () => {
+      started.push('bg-late');
+    },
+    { priority: 'background' },
+  );
+
+  // Release active background poll; resyncPromise MUST still be pending while resync runs!
+  releaseBgActive();
+  await activeBg;
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(resyncResolved, false);
+  assert.equal(started.includes('resync'), true);
+  assert.equal(started.includes('bg-late'), false);
+
+  releaseResync();
+  await Promise.all([resyncPromise, lateBg]);
+  assert.equal(resyncResolved, true);
+  assert.equal(finished.includes('resync'), true);
 
   // Route change reset isolates stale queued work
   let releaseOld!: () => void;

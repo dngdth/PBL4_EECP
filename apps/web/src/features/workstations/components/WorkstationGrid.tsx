@@ -20,6 +20,8 @@ export interface WorkstationGridProps {
   onInspectWorkstation: (ws: Workstation) => void;
   onRefresh?: () => void;
   eventCountsByAgent?: Record<string, AgentEventStats>;
+  eventsLoadedCount?: number;
+  eventsTotalCount?: number;
 }
 
 type FilterKey =
@@ -62,6 +64,8 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
   sessionStatus,
   onInspectWorkstation,
   eventCountsByAgent = {},
+  eventsLoadedCount,
+  eventsTotalCount,
 }) => {
   const [search, setSearch] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<FilterKey>('ALL');
@@ -114,6 +118,10 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
     [workstations, eventCountsByAgent],
   );
   const hasAnyEvents = withEventsCount > 0;
+  const isPartialEvents =
+    typeof eventsLoadedCount === 'number' &&
+    typeof eventsTotalCount === 'number' &&
+    eventsTotalCount > eventsLoadedCount;
   const hasAnyPreflightChecks = useMemo(
     () =>
       workstations.some((ws) => {
@@ -242,9 +250,13 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
               <option value="WARNING">Cảnh báo</option>
               <option value="FAILED">Lỗi / Ngoại tuyến</option>
             </optgroup>
-            {hasAnyEvents && (
+            {(hasAnyEvents || statusFilter === 'HAS_EVENTS') && (
               <optgroup label="Sự kiện">
-                <option value="HAS_EVENTS">Có sự kiện</option>
+                <option value="HAS_EVENTS">
+                  {isPartialEvents
+                    ? `Có sự kiện (${eventsLoadedCount}/${eventsTotalCount} đã tải)`
+                    : 'Có sự kiện'}
+                </option>
               </optgroup>
             )}
           </select>
@@ -299,6 +311,11 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
 
       {/* Main Content Area: Grid Mode vs List Mode */}
       <div className="p-3.5 sm:p-5 flex-1 bg-surface min-w-0">
+        {statusFilter === 'HAS_EVENTS' && isPartialEvents && (
+          <p className="mb-3 text-xs text-text-muted font-sans">
+            Đang lọc máy có sự kiện trong phạm vi {eventsLoadedCount}/{eventsTotalCount} sự kiện đã tải.
+          </p>
+        )}
         {paginatedStations.length === 0 ? (
           <div className="py-12 text-center text-sm font-sans text-text-muted bg-surface-subtle border border-dashed border-border rounded">
             {UI_LABELS.workstations.noMatch}

@@ -178,6 +178,7 @@ export function ScreenEvidencePanel({
   const resetViewState = useCallback(() => {
     refreshRequestIdRef.current += 1;
     captureRequestIdRef.current += 1;
+    setBusy(false);
     setSelectedId(evidenceId || '');
     setItems([]);
     setPending(undefined);

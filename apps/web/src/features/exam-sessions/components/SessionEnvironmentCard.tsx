@@ -52,7 +52,7 @@ export const SessionEnvironmentCard: React.FC<SessionEnvironmentCardProps> = ({
         textClass: 'text-warning-dark',
         dotClass: 'bg-warning',
         tooltip:
-          'Dữ liệu Gateway đang ghi ONLINE nhưng kết nối lên máy chủ là OFFLINE. Backend ListGateways hiện chưa tự hết hạn last_seen.',
+          'Dữ liệu Gateway đang ghi nhận ONLINE nhưng kết nối lên máy chủ là OFFLINE. Hãy kiểm tra thời điểm phản hồi gần nhất.',
       };
     }
     if (gwStatus === 'ONLINE' && uplink === 'DEGRADED') {

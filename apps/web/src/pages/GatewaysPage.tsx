@@ -178,7 +178,11 @@ export const GatewaysPage: React.FC = () => {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-text-muted">Máy trạm kết nối</dt>
+                    <dt className="text-text-muted">
+                      {gateway.status === 'OFFLINE'
+                        ? 'Máy trạm (lần báo cáo cuối)'
+                        : 'Máy trạm kết nối'}
+                    </dt>
                     <dd className="font-semibold text-text mt-0.5">
                       {formatValue(gateway.connected_agent_count)}
                     </dd>
@@ -251,7 +255,11 @@ export const GatewaysPage: React.FC = () => {
                   </dd>
                 </div>
                 <div className="p-3 bg-surface border border-border rounded-sm">
-                  <dt className="text-text-muted">Số lượng máy trạm kết nối</dt>
+                  <dt className="text-text-muted">
+                    {selected.status === 'OFFLINE'
+                      ? 'Số máy trạm (lần báo cáo cuối)'
+                      : 'Số lượng máy trạm kết nối'}
+                  </dt>
                   <dd className="font-bold text-text text-sm mt-0.5">
                     {formatValue(selected.connected_agent_count)}
                   </dd>

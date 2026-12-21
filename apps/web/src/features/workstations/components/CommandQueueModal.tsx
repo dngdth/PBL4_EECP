@@ -117,7 +117,7 @@ export const CommandQueueModal: React.FC<CommandQueueModalProps> = ({
                           isAck
                             ? 'bg-success-soft text-success-dark border-success/30'
                             : isPending
-                              ? 'bg-warning-soft text-warning-dark border-warning/30 animate-pulse'
+                              ? 'bg-warning-soft text-warning-dark border-warning/30'
                               : 'bg-surface text-text-muted border-border'
                         )}
                       >

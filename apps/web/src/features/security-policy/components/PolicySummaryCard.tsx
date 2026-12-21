@@ -136,42 +136,42 @@ export const PolicySummaryCard: React.FC<PolicySummaryCardProps> = ({
                   )
                 ) : totalWorkstations > 0 && isFullyEnforced ? (
                   <span
-                    className="inline-flex items-center gap-1 font-semibold text-success"
-                    title={`Toàn bộ ${totalWorkstations} máy trạm${isGatewayRequired ? ' và Gateway' : ''} đã xác nhận áp dụng chính sách [${policy.policy_id.slice(0, 8)}...]`}
+                    className="inline-flex items-center gap-1 font-semibold text-success-dark"
+                    title={`Dựa trên xác nhận áp dụng (ACK) gần nhất khớp mã chính sách hiện hành từ ${totalWorkstations} máy trạm${isGatewayRequired ? ' và Gateway' : ''} [${policy.policy_id.slice(0, 8)}...].`}
                   >
                     <Check className="w-3.5 h-3.5 text-success stroke-[2.5]" />
-                    <span>{UI_LABELS.policy.ackSucceeded} ({ackedWorkstations}/{totalWorkstations})</span>
+                    <span>Đã xác nhận chính sách ({ackedWorkstations}/{totalWorkstations})</span>
                   </span>
                 ) : totalWorkstations > 0 && isAllWorkstationsAcked && !isGatewayAcked ? (
                   <span
-                    className="inline-flex items-center gap-1.5 font-semibold text-primary"
-                    title={`Tất cả máy trạm đã xác nhận, đang chờ xác nhận từ Gateway`}
+                    className="inline-flex items-center gap-1.5 font-semibold text-primary-dark"
+                    title="Tất cả máy trạm đã xác nhận, đang chờ xác nhận từ Gateway"
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-primary" />
                     <span>Chờ Gateway xác nhận ({ackedWorkstations}/{totalWorkstations})</span>
                   </span>
                 ) : totalWorkstations > 0 && ackedWorkstations > 0 ? (
                   <span
-                    className="inline-flex items-center gap-1.5 font-semibold text-primary"
+                    className="inline-flex items-center gap-1.5 font-semibold text-primary-dark"
                     title={`Đang chờ các máy trạm còn lại xác nhận chính sách (${ackedWorkstations}/${totalWorkstations} máy đã xác nhận)`}
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-primary" />
                     <span>{UI_LABELS.policy.awaitingAck} ({ackedWorkstations}/{totalWorkstations})</span>
                   </span>
                 ) : status === 'DEPLOYING' || (totalWorkstations > 0 && ackedWorkstations === 0 && status !== 'CREATED') ? (
                   <span
-                    className="inline-flex items-center gap-1.5 font-semibold text-primary"
+                    className="inline-flex items-center gap-1.5 font-semibold text-primary-dark"
                     title={`Lệnh đang phát đến Gateway & máy trạm, đang chờ xác nhận (0/${totalWorkstations} máy trạm)`}
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-primary" />
                     <span>{UI_LABELS.policy.awaitingAck} (0/{totalWorkstations})</span>
                   </span>
                 ) : status === 'CREATED' ? (
                   <span
-                    className="inline-flex items-center gap-1.5 font-semibold text-warning"
+                    className="inline-flex items-center gap-1.5 font-semibold text-warning-dark"
                     title="Chính sách đã được lưu vào hàng đợi, chờ chuyển phát"
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-warning animate-pulse" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-warning" />
                     <span>{UI_LABELS.policy.queued}</span>
                   </span>
                 ) : (

@@ -42,7 +42,6 @@ function getDisplayStageIndex(status: SessionStatus): number {
 
 export const SessionLifecycleStepper: React.FC<SessionLifecycleStepperProps> = ({
   status,
-  hasGateway = false,
   forceStarted = false,
   forceStartReason,
 }) => {
@@ -65,22 +64,27 @@ export const SessionLifecycleStepper: React.FC<SessionLifecycleStepperProps> = (
   return (
     <nav
       aria-label="Vòng đời ca thi"
-      className="bg-surface border border-border rounded-sm px-3 py-3 sm:px-6 sm:py-3.5 w-full shadow-2xs"
+      className="bg-surface border border-border rounded-lg px-4 py-3.5 sm:px-6 sm:py-4 w-full shadow-2xs"
     >
       <ol className="grid grid-cols-5 items-start w-full list-none m-0 p-0">
         {DISPLAY_STAGES.map((stage, idx) => {
           const isPassed = idx < activeIndex;
           const isCurrent = idx === activeIndex;
-          const isSkippedRestore = !hasGateway && stage.key === 'RESTORE' && status === 'FINISHED';
+          // Do NOT assume a session without Gateway skips recovery — keep Khôi phục neutral
+          // until Backend explicitly confirms restoration (NORMAL) or RESTORING completes.
+          const isUnconfirmedRestore =
+            stage.key === 'RESTORE' && status === 'FINISHED';
           const isWarningState =
             stage.key === 'PREPARE' &&
             (status === 'DEGRADED' || (forceStarted && activeIndex > 1));
           const isTerminalComplete =
-            isCurrent && stage.key === 'DONE' && (status === 'NORMAL' || status === 'FINISHED');
+            isCurrent && stage.key === 'DONE' && status === 'NORMAL';
           const subLabel = getSubLabel(stage.key);
 
-          const leftLineActive = idx > 0 && idx <= activeIndex && !isSkippedRestore && !(!hasGateway && stage.key === 'DONE' && status === 'FINISHED');
-          const rightLineActive = idx < DISPLAY_STAGES.length - 1 && idx < activeIndex && !isSkippedRestore;
+          const leftLineActive =
+            idx > 0 && idx <= activeIndex && !isUnconfirmedRestore && !(stage.key === 'DONE' && status === 'FINISHED');
+          const rightLineActive =
+            idx < DISPLAY_STAGES.length - 1 && idx < activeIndex && !isUnconfirmedRestore;
           const rightLineWarning =
             stage.key === 'PREPARE' && forceStarted && activeIndex > 1;
 
@@ -95,8 +99,8 @@ export const SessionLifecycleStepper: React.FC<SessionLifecycleStepperProps> = (
                     : 'Ca thi có cảnh báo ở giai đoạn chuẩn bị (chưa đạt đầy đủ điều kiện sẵn sàng)'
                   : stage.key === 'RESTORE' && status === 'RESTORING'
                     ? 'Chưa hoàn tất — đang chờ máy trạm và Gateway xác nhận khôi phục cấu hình'
-                    : isSkippedRestore
-                      ? 'Ca thi trực tiếp không qua bước khôi phục Gateway'
+                    : isUnconfirmedRestore
+                      ? 'Backend chưa xác nhận hoàn tất khôi phục cấu hình'
                       : undefined
               }
             >
@@ -130,27 +134,27 @@ export const SessionLifecycleStepper: React.FC<SessionLifecycleStepperProps> = (
                 />
               )}
 
-              {/* Icon circle */}
+              {/* Icon circle (static — no decorative pulse animations) */}
               <div className="relative z-10 flex items-center justify-center">
                 {isWarningState ? (
-                  <span className="w-6 h-6 rounded-full bg-warning text-surface flex items-center justify-center shrink-0 ring-2 ring-warning/25 shadow-2xs">
+                  <span className="w-6 h-6 rounded-full bg-warning text-surface flex items-center justify-center shrink-0">
                     <AlertTriangle className="w-3.5 h-3.5 stroke-[2.5]" />
                   </span>
-                ) : isSkippedRestore ? (
-                  <span className="w-6 h-6 rounded-full border-2 border-border bg-surface-subtle text-text-subtle flex items-center justify-center shrink-0 text-[10px] font-bold">
-                    —
+                ) : isUnconfirmedRestore ? (
+                  <span className="w-6 h-6 rounded-full border-2 border-border bg-surface text-text-muted flex items-center justify-center shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-text-subtle" />
                   </span>
                 ) : isPassed || isTerminalComplete ? (
-                  <span className="w-6 h-6 rounded-full bg-success text-surface flex items-center justify-center shrink-0 ring-2 ring-success/20 shadow-2xs">
+                  <span className="w-6 h-6 rounded-full bg-success text-surface flex items-center justify-center shrink-0">
                     <Check className="w-3.5 h-3.5 stroke-[3]" />
                   </span>
                 ) : isCurrent ? (
-                  <span className="w-6 h-6 rounded-full bg-primary text-surface flex items-center justify-center shrink-0 ring-3 ring-primary/20 shadow-xs">
+                  <span className="w-6 h-6 rounded-full bg-primary text-surface flex items-center justify-center shrink-0">
                     <span className="w-2 h-2 rounded-full bg-surface" />
                   </span>
                 ) : (
                   <span className="w-6 h-6 rounded-full border-2 border-border bg-surface flex items-center justify-center shrink-0">
-                    <span className="w-1.5 h-1.5 rounded-full bg-text-subtle/50" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-text-subtle/60" />
                   </span>
                 )}
               </div>
@@ -158,13 +162,13 @@ export const SessionLifecycleStepper: React.FC<SessionLifecycleStepperProps> = (
               {/* Label below icon */}
               <span
                 className={cn(
-                  'mt-2 text-xs sm:text-[13px] leading-tight break-words max-w-full',
+                  'mt-2 text-[13px] sm:text-sm leading-tight break-words max-w-full',
                   isWarningState
-                    ? 'text-warning-dark font-bold'
+                    ? 'text-warning-dark font-semibold'
                     : isCurrent
-                      ? 'text-primary font-bold'
+                      ? 'text-primary-dark font-semibold'
                       : isPassed || isTerminalComplete
-                        ? 'text-text font-semibold'
+                        ? 'text-text font-medium'
                         : 'text-text-muted font-normal',
                 )}
               >
@@ -175,7 +179,7 @@ export const SessionLifecycleStepper: React.FC<SessionLifecycleStepperProps> = (
               {subLabel && (
                 <span
                   className={cn(
-                    'mt-0.5 text-[11px] leading-tight font-medium break-words max-w-full',
+                    'mt-0.5 text-xs leading-tight font-medium break-words max-w-full',
                     isWarningState ? 'text-warning-dark' : 'text-text-muted',
                   )}
                 >

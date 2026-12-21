@@ -217,3 +217,28 @@ test('mergeSecurityEvents deduplicates overlaps, preserves older loaded events, 
   assert.equal(gapped.has_gap, true);
   assert.deepEqual(gapped.items.map((e) => e.event_id), ['e9', 'e8']);
 });
+
+test('detects discontinuity when 500 events share identical timestamps and poll window does not overlap', () => {
+  const sameTs = '2026-12-21T09:00:00Z';
+  const initial200 = Array.from({ length: 200 }, (_, i) =>
+    makeEvent({ event_id: `evt-${String(i).padStart(3, '0')}`, occurred_at: sameTs }),
+  );
+  const newest200 = Array.from({ length: 200 }, (_, i) =>
+    makeEvent({ event_id: `evt-${String(300 + i).padStart(3, '0')}`, occurred_at: sameTs }),
+  );
+
+  // Zero event_id overlap MUST trigger has_gap even though timestamps are equal!
+  const result = mergeSecurityEvents(initial200, newest200, { mode: 'prepend' });
+  assert.equal(result.has_gap, true);
+  assert.equal(result.items.length, 200);
+  assert.equal(result.items[0].event_id, 'evt-499');
+
+  // Overlapping late-arriving event merges cleanly without flagging a gap
+  const lateOverlap = [
+    makeEvent({ event_id: 'evt-499', occurred_at: sameTs }),
+    makeEvent({ event_id: 'evt-late', occurred_at: '2026-12-21T08:59:00Z' }),
+  ];
+  const mergedLate = mergeSecurityEvents(result.items, lateOverlap, { mode: 'prepend' });
+  assert.equal(mergedLate.has_gap, false);
+  assert.equal(mergedLate.items.length, 201);
+});

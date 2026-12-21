@@ -98,7 +98,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
 
       {/* Real Agents Grid (if registered on backend) */}
       {isLoading ? (
-        <div className="p-3 bg-surface-subtle border border-border rounded text-xs text-text-muted animate-pulse">
+        <div className="p-3 bg-surface-subtle border border-border rounded text-xs text-text-muted">
           Đang tải danh sách máy trạm...
         </div>
       ) : agents.length > 0 ? (
@@ -129,7 +129,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                     <span
                       className={cn(
                         'w-2 h-2 rounded-full',
-                        isOnline ? 'bg-success animate-pulse' : 'bg-text-subtle'
+                        isOnline ? 'bg-success' : 'bg-text-subtle'
                       )}
                       title={isOnline ? 'Agent trực tuyến' : 'Agent ngoại tuyến'}
                     />

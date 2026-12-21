@@ -19,14 +19,14 @@ export const SESSION_STATUS_CONFIG: Record<SessionStatus, SessionStatusConfig> =
   DEPLOYING: {
     stepIndex: 1,
     label: SESSION_STATUS_LABELS.DEPLOYING,
-    badgeClass: 'bg-primary-soft text-primary border-primary/30 font-bold',
-    dotClass: 'bg-primary animate-pulse',
+    badgeClass: 'bg-primary-soft text-primary-dark border-primary/30 font-semibold',
+    dotClass: 'bg-primary',
   },
   PREFLIGHT: {
     stepIndex: 2,
     label: SESSION_STATUS_LABELS.PREFLIGHT,
-    badgeClass: 'bg-warning-soft text-warning-dark border-warning/30 font-bold',
-    dotClass: 'bg-warning animate-pulse',
+    badgeClass: 'bg-warning-soft text-warning-dark border-warning/30 font-semibold',
+    dotClass: 'bg-warning',
   },
   READY: {
     stepIndex: 3,
@@ -37,14 +37,14 @@ export const SESSION_STATUS_CONFIG: Record<SessionStatus, SessionStatusConfig> =
   DEGRADED: {
     stepIndex: 3,
     label: SESSION_STATUS_LABELS.DEGRADED,
-    badgeClass: 'bg-warning-soft text-warning-dark border-warning/40 font-bold',
+    badgeClass: 'bg-warning-soft text-warning-dark border-warning/40 font-semibold',
     dotClass: 'bg-warning',
   },
   RUNNING: {
     stepIndex: 4,
     label: SESSION_STATUS_LABELS.RUNNING,
-    badgeClass: 'bg-success-soft text-success-dark border-success/40 ring-1 ring-success/20 font-bold',
-    dotClass: 'bg-success animate-pulse',
+    badgeClass: 'bg-success-soft text-success-dark border-success/40 font-semibold',
+    dotClass: 'bg-success',
   },
   FINISHED: {
     stepIndex: 6,
@@ -56,8 +56,8 @@ export const SESSION_STATUS_CONFIG: Record<SessionStatus, SessionStatusConfig> =
   RESTORING: {
     stepIndex: 5,
     label: SESSION_STATUS_LABELS.RESTORING,
-    badgeClass: 'bg-primary-soft text-primary border-primary/30 font-medium',
-    dotClass: 'bg-primary animate-pulse',
+    badgeClass: 'bg-primary-soft text-primary-dark border-primary/30 font-medium',
+    dotClass: 'bg-primary',
   },
   NORMAL: {
     stepIndex: 6,
@@ -148,8 +148,12 @@ export function getSessionHeaderActions(params: {
   return {
     isPipeline,
     isCompleted,
-    canDeployPolicy:
-      !isCompleted && status !== 'RUNNING' && status !== 'RESTORING',
+    // Matches Backend ExamSession.deploy_policy() & assign_management_policy() strictly:
+    // - Pipeline: CREATED or DEGRADED only.
+    // - Management: CREATED only.
+    canDeployPolicy: isPipeline
+      ? status === 'CREATED' || status === 'DEGRADED'
+      : status === 'CREATED',
     canMarkReady: !isPipeline && status === 'CREATED' && hasPolicy,
     canStartNormally: status === 'READY',
     canForceStart: isPipeline && status === 'DEGRADED',

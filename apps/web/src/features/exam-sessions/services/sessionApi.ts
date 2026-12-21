@@ -117,15 +117,9 @@ export async function deployPolicy(
     const isNetworkLockdown = data.network_lockdown ?? true;
     const isStrictMode = data.strict_mode ?? true;
 
-    const rawAllowed =
-      data.allowed_processes && data.allowed_processes.length > 0
-        ? data.allowed_processes
-        : ['exam-browser.exe'];
-
-    const rawDenied =
-      data.denied_processes && data.denied_processes.length > 0
-        ? data.denied_processes
-        : ['chatgpt.exe', 'anydesk.exe', 'teamviewer.exe', 'ultraviewer.exe'];
+    // Preserve explicit empty arrays — NEVER invent hardcoded executables when omitted/cleared
+    const rawAllowed = Array.isArray(data.allowed_processes) ? data.allowed_processes : [];
+    const rawDenied = Array.isArray(data.denied_processes) ? data.denied_processes : [];
 
     const normalizeApp = (app: string) => {
       const clean = app.trim().toLowerCase();
@@ -153,7 +147,7 @@ export async function deployPolicy(
 
     rules = {
       applications: {
-        allow: normalizedAllowed.length > 0 ? normalizedAllowed : ['exam-browser.exe'],
+        allow: normalizedAllowed,
         deny: isStrictMode ? normalizedDenied : [],
       },
       network: {

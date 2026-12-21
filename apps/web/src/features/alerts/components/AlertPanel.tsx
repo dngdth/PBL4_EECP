@@ -33,6 +33,7 @@ export interface AlertPanelProps {
   gatewayId?: string;
   onInspectWorkstation: (wsOrId: Workstation | string) => void;
   onLoadMoreEvents?: () => void;
+  onResyncEvents?: () => void;
   isLoadingMoreEvents?: boolean;
   /** True when a >200-event burst caused a gap between newest poll window and previously loaded history. */
   hasEventGap?: boolean;
@@ -130,6 +131,7 @@ export const AlertPanel: React.FC<AlertPanelProps> = ({
   session,
   onInspectWorkstation,
   onLoadMoreEvents,
+  onResyncEvents,
   isLoadingMoreEvents = false,
   hasEventGap = false,
 }) => {
@@ -339,13 +341,20 @@ export const AlertPanel: React.FC<AlertPanelProps> = ({
         </div>
       </div>
 
-      {/* On-demand info callout (hidden by default to save height) */}
+      {/* Gap warning with explicit resync action */}
       {hasEventGap && (
-        <div className="px-3.5 py-2 bg-warning-soft/50 border-b border-warning/30 text-xs text-warning-dark flex items-center gap-2">
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-          <span>
-            Có thể tồn tại khoảng trống lịch sử do nhiều sự kiện mới đến cùng lúc — đang hiển thị {summary.loaded_count} sự kiện gần nhất.
-          </span>
+        <div className="px-4 py-2.5 bg-warning-soft/50 border-b border-warning/30 text-xs text-warning-dark flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>
+              Phát hiện khoảng trống lịch sử do nhiều sự kiện mới đến cùng lúc — đang hiển thị {summary.loaded_count} sự kiện gần nhất.
+            </span>
+          </div>
+          {onResyncEvents && (
+            <Button type="button" variant="outline" size="sm" onClick={onResyncEvents}>
+              Tải lại lịch sử
+            </Button>
+          )}
         </div>
       )}
       {showInfoTip && (
@@ -368,58 +377,7 @@ export const AlertPanel: React.FC<AlertPanelProps> = ({
 
       {isExpanded && (
         <div className="divide-y divide-border-subtle">
-          {/* Calm grouped statistics strip (separated from collapsed header, plain text — no badges/icons) */}
-          {summary.loaded_count > 0 && (
-            <div className="px-3.5 py-2 bg-surface flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-text-muted">
-                <span>
-                  Phạm vi đã tải:{' '}
-                  <strong className="font-semibold text-text tabular-nums">
-                    {summary.loaded_count}
-                  </strong>
-                  {summary.is_partial ? `/${summary.total_count}` : ''} sự kiện ·{' '}
-                  <strong className="font-semibold text-text tabular-nums">
-                    {summary.affected_workstation_count}
-                  </strong>{' '}
-                  máy
-                </span>
-                <span className="text-border-dark hidden sm:inline" aria-hidden="true">|</span>
-                <span>
-                  Phân loại:{' '}
-                  <span className="text-text font-medium">{summary.policy_violation_count} vi phạm</span>
-                  {summary.technical_alert_count > 0 && (
-                    <> · <span className="text-text font-medium">{summary.technical_alert_count} lỗi kỹ thuật</span></>
-                  )}
-                  {summary.system_info_count > 0 && (
-                    <> · <span className="text-text-muted">{summary.system_info_count} hệ thống</span></>
-                  )}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 shrink-0">
-                <span className="text-text-muted">
-                  Kết quả:{' '}
-                  <span className="text-success-dark font-medium">{summary.blocked_count} đã chặn</span>
-                  {summary.failed_count > 0 && (
-                    <>
-                      {' · '}
-                      <span
-                        className="text-error-dark font-medium"
-                        title="Số sự kiện trong lịch sử đã tải ghi nhận xử lý không thành công"
-                      >
-                        {summary.failed_count} lỗi xử lý
-                      </span>
-                    </>
-                  )}
-                  {summary.unknown_result_count > 0 && (
-                    <> · <span className="text-text-muted">{summary.unknown_result_count} chưa rõ</span></>
-                  )}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* Collapsible Workstation Anomalies Row */}
+          {/* Collapsible Workstation Anomalies Row (no FE-derived KPI stats strip!) */}
           {totalAnomalies > 0 && (
             <div className="bg-surface">
               <button
@@ -668,13 +626,10 @@ export const AlertPanel: React.FC<AlertPanelProps> = ({
                 </div>
               )}
 
-              {/* Compact Pagination Footer */}
+              {/* Compact Pagination Footer (loaded scope lives ONCE in the header) */}
               <div className="flex items-center justify-between gap-2 text-xs text-text-muted pt-0.5">
                 <span className="truncate">
                   <strong className="font-mono text-text">{filteredGroups.length}</strong> nhóm
-                  {summary.is_partial && (
-                    <span> · từ {summary.loaded_count}/{summary.total_count} sự kiện gần nhất</span>
-                  )}
                 </span>
                 {totalPages > 1 && (
                   <div className="flex items-center gap-1.5 font-mono shrink-0">

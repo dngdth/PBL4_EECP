@@ -431,24 +431,16 @@ export function mergeSecurityEvents(
   const existingKeys = new Set(validExisting.map((e, i) => getSecurityEventKey(e, i)));
   const hasOverlap = validIncoming.some((e, i) => existingKeys.has(getSecurityEventKey(e, i)));
 
-  // Detect >page burst gap on prepend: existing is older and doesn't overlap incoming newest window
+  // Detect discontinuity strictly by event_id/key overlap (NEVER timestamp alone —
+  // 500 events sharing the exact same occurred_at can still have zero overlap!).
   let hasGap = false;
   if (mode === 'prepend' && !hasOverlap) {
-    const oldestIncoming = validIncoming.reduce(
-      (min, e) => (!min || (e.occurred_at && e.occurred_at.localeCompare(min) < 0) ? e.occurred_at : min),
-      '',
-    );
-    const newestExisting = validExisting.reduce(
-      (max, e) => (!max || (e.occurred_at && e.occurred_at.localeCompare(max) > 0) ? e.occurred_at : max),
-      '',
-    );
-    if (oldestIncoming && newestExisting && oldestIncoming.localeCompare(newestExisting) > 0) {
-      hasGap = true;
-    }
+    hasGap = true;
   }
 
   if (hasGap) {
-    // Avoid silently leaving an invisible hole between newest window and older loaded history.
+    // Re-anchor cleanly to the newest contiguous window so offset math never
+    // silently skips missing events between the two disjoint pages.
     const fresh = new Map<string, SecurityEvent>();
     validIncoming.forEach((event, idx) => fresh.set(getSecurityEventKey(event, idx), event));
     return {

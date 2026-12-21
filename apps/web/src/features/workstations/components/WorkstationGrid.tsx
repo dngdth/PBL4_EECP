@@ -4,9 +4,7 @@ import {
   Monitor,
   LayoutGrid,
   List,
-  Clock,
   ChevronRight,
-  ShieldAlert,
 } from 'lucide-react';
 import { SessionStatus, Workstation } from '@/src/domain';
 import { WorkstationCard } from './WorkstationCard';
@@ -236,17 +234,19 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
           >
             <option value="ALL">Tất cả máy</option>
             <optgroup label="Kết nối">
-              <option value="ONLINE">Trực tuyến ({onlineCount})</option>
+              <option value="ONLINE">Trực tuyến</option>
             </optgroup>
             <optgroup label="Kiểm tra trước khi thi">
-              <option value="READY">Sẵn sàng ({readyCount})</option>
-              <option value="UNCHECKED">Chưa kiểm tra ({uncheckedCount})</option>
-              <option value="WARNING">Cảnh báo ({warningCount})</option>
-              <option value="FAILED">Lỗi / Ngoại tuyến ({failedCount})</option>
+              <option value="READY">Kiểm tra đạt</option>
+              <option value="UNCHECKED">Chưa kiểm tra</option>
+              <option value="WARNING">Cảnh báo</option>
+              <option value="FAILED">Lỗi / Ngoại tuyến</option>
             </optgroup>
-            <optgroup label="Sự kiện">
-              <option value="HAS_EVENTS">Có sự kiện ({withEventsCount})</option>
-            </optgroup>
+            {hasAnyEvents && (
+              <optgroup label="Sự kiện">
+                <option value="HAS_EVENTS">Có sự kiện</option>
+              </optgroup>
+            )}
           </select>
 
           {(statusFilter !== 'ALL' || search.trim() !== '') && (
@@ -304,14 +304,13 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
             {UI_LABELS.workstations.noMatch}
           </div>
         ) : viewMode === 'grid' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4">
             {paginatedStations.map((ws) => (
               <WorkstationCard
                 key={ws.id}
                 workstation={ws}
                 sessionStatus={sessionStatus}
                 onInspect={onInspectWorkstation}
-                eventStats={eventCountsByAgent[ws.id]}
               />
             ))}
           </div>
@@ -327,9 +326,6 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
                     {hasAnyPreflightChecks && (
                       <th className="py-2.5 px-3 whitespace-nowrap">Tiêu chí</th>
                     )}
-                    {hasAnyEvents && (
-                      <th className="py-2.5 px-3 whitespace-nowrap">Sự kiện</th>
-                    )}
                     <th className="py-2.5 px-3 whitespace-nowrap">Phản hồi</th>
                     <th className="py-2.5 px-3 text-right whitespace-nowrap w-[88px]">Thao tác</th>
                   </tr>
@@ -338,7 +334,6 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
                   {paginatedStations.map((ws) => {
                     const details = ws.preflight_details;
                     const conn = getConnectionStatus(ws);
-                    const stats = eventCountsByAgent[ws.id];
 
                     return (
                       <tr
@@ -445,33 +440,8 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
                           </td>
                         )}
 
-                        {hasAnyEvents && (
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            {stats && stats.total > 0 ? (
-                              <span
-                                className={cn(
-                                  'inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border',
-                                  stats.critical > 0
-                                    ? 'bg-error-soft text-error-dark border-error/30'
-                                    : stats.warning > 0
-                                      ? 'bg-warning-soft text-warning-dark border-warning/30'
-                                      : 'bg-surface-subtle text-text-muted border-border',
-                                )}
-                              >
-                                <ShieldAlert className="w-3 h-3" />
-                                {stats.total}
-                              </span>
-                            ) : (
-                              <span className="text-text-subtle">—</span>
-                            )}
-                          </td>
-                        )}
-
                         <td className="py-3 px-3 text-text-muted text-xs whitespace-nowrap">
-                          <span className="flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-text-subtle" />
-                            <span>{formatRelativeTime(ws.last_heartbeat)}</span>
-                          </span>
+                          <span>{formatRelativeTime(ws.last_heartbeat)}</span>
                         </td>
 
                         <td className="py-3 px-3 text-right whitespace-nowrap">

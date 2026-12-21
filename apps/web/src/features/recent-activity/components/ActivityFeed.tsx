@@ -83,9 +83,9 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
                         className={cn(
                           'w-2 h-2 rounded-full shrink-0',
                           isError
-                            ? 'bg-error shadow-[0_0_4px_rgba(201,76,76,0.6)] animate-pulse'
+                            ? 'bg-error'
                             : isWarning
-                            ? 'bg-warning shadow-[0_0_4px_rgba(217,154,34,0.6)]'
+                            ? 'bg-warning'
                             : 'bg-success'
                         )}
                         title={isError ? 'Lỗi nghiêm trọng' : isWarning ? 'Cảnh báo an ninh' : 'Thông tin bình thường'}

@@ -28,14 +28,14 @@ test('WorkstationCard renders neutral styling without 4 empty tiles when preflig
   );
 
   assert.match(neutralHtml, /AGT-001/);
+  assert.match(neutralHtml, /10\.0\.0\.5/);
   assert.match(neutralHtml, /Trực tuyến/);
   assert.match(neutralHtml, /Chưa kiểm tra trước thi/);
-  // Secondary info (IP, heartbeat) moved off grid card into List view & Inspect modal
-  assert.doesNotMatch(neutralHtml, />10\.0\.0\.5</);
-  assert.doesNotMatch(neutralHtml, /Chưa phản hồi/);
+  assert.match(neutralHtml, /Chưa phản hồi/);
   assert.doesNotMatch(neutralHtml, /Chưa có kiểm tra chi tiết/);
   assert.doesNotMatch(neutralHtml, /Sẵn sàng/);
   assert.doesNotMatch(neutralHtml, /bg-error-soft/);
+  assert.doesNotMatch(neutralHtml, /sự kiện/);
   // Must NOT render empty Khóa/Mạng/Agent/USB tiles when Agent sent no preflight checks
   assert.doesNotMatch(neutralHtml, />Khóa<\/span>/);
   assert.doesNotMatch(neutralHtml, />Mạng<\/span>/);
@@ -46,18 +46,7 @@ test('WorkstationCard renders neutral styling without 4 empty tiles when preflig
     <WorkstationCard workstation={session.workstations[0]} sessionStatus="RUNNING" onInspect={() => {}} />,
   );
   assert.doesNotMatch(runningHtml, /Chưa kiểm tra trước thi/);
-
-  const withEventsHtml = renderToStaticMarkup(
-    <WorkstationCard
-      workstation={session.workstations[0]}
-      sessionStatus="RUNNING"
-      onInspect={() => {}}
-      eventStats={{ total: 28, critical: 1, warning: 27, info: 0, policy_violations: 28, technical_alerts: 0 }}
-    />,
-  );
-  assert.match(withEventsHtml, /28 sự kiện/);
-  // Security events must NEVER override monitor frame error state
-  assert.doesNotMatch(withEventsHtml, /border-error\/45/);
+  assert.doesNotMatch(runningHtml, /border-error\/45/);
 });
 
 test('PolicySummaryCard avoids stray dollar bug and requires valid matching hashes for ACK', () => {
@@ -251,16 +240,24 @@ test('AlertPanel shows accurate total event count and paginates groups to 4 per 
   });
 
   const html = renderToStaticMarkup(
-    <AlertPanel session={session} hasEventGap={true} onInspectWorkstation={() => {}} />,
+    <AlertPanel
+      session={session}
+      hasEventGap={true}
+      onResyncEvents={() => {}}
+      onInspectWorkstation={() => {}}
+    />,
   );
 
-  // Uses authoritative backend total (240), compact title, flags partial load (60/240), and shows gap warning
+  // Uses authoritative backend total (240), flags partial load (60/240) ONCE, shows gap warning + resync button
   assert.match(html, /Sự kiện ca thi/);
   assert.match(html, /240 sự kiện/);
   assert.match(html, /đã tải 60\/240/);
   assert.match(html, /khoảng trống lịch sử/);
-  // Expanded stats strip shows clear scope label
-  assert.match(html, /Phạm vi đã tải:/);
+  assert.match(html, /Tải lại lịch sử/);
+  // FE-derived KPI stats strip MUST be removed
+  assert.doesNotMatch(html, /Phạm vi đã tải:/);
+  assert.doesNotMatch(html, /đã chặn/);
+  assert.doesNotMatch(html, /lỗi xử lý/);
   // 8 groups at 4 per page => 2 pages
   assert.match(html, /1\/2/);
 });
@@ -324,7 +321,8 @@ test('WorkstationInspectModal renders 4 tabs, avoids fake Kiosk, and does not sh
     />,
   );
   assert.match(finishedHtml, /Khôi phục cấu hình/);
-  assert.match(finishedHtml, /Chưa ghi nhận sự kiện trong phạm vi dữ liệu đã tải/);
+  // Overview tab must NOT render FE-counted event KPI grid
+  assert.doesNotMatch(finishedHtml, /Đã chặn \/ Lỗi xử lý/);
   // Modal accessibility and adaptive height (no fixed h-[380px])
   assert.match(finishedHtml, /role="dialog"/);
   assert.match(finishedHtml, /aria-modal="true"/);
@@ -394,18 +392,18 @@ test('WorkstationGrid uses compact header stats and grouped filter dropdown inst
   assert.match(html, /1 không ổn định/);
   assert.match(html, /1 ngoại tuyến/);
 
-  // Filter dropdown keeps all 7 options grouped into 3 optgroups
+  // Filter dropdown keeps all options grouped into 3 optgroups WITHOUT decorative counts
   assert.match(html, /<select[^>]*aria-label="Lọc máy trạm"/);
   assert.match(html, /<optgroup label="Kết nối">/);
   assert.match(html, /<optgroup label="Kiểm tra trước khi thi">/);
   assert.match(html, /<optgroup label="Sự kiện">/);
   assert.match(html, /<option value="ALL"[^>]*>Tất cả máy<\/option>/);
-  assert.match(html, /<option value="ONLINE">Trực tuyến \(1\)<\/option>/);
-  assert.match(html, /<option value="READY">Sẵn sàng \(1\)<\/option>/);
-  assert.match(html, /<option value="UNCHECKED">Chưa kiểm tra \(0\)<\/option>/);
-  assert.match(html, /<option value="WARNING">Cảnh báo \(1\)<\/option>/);
-  assert.match(html, /<option value="FAILED">Lỗi \/ Ngoại tuyến \(1\)<\/option>/);
-  assert.match(html, /<option value="HAS_EVENTS">Có sự kiện \(1\)<\/option>/);
+  assert.match(html, /<option value="ONLINE">Trực tuyến<\/option>/);
+  assert.match(html, /<option value="READY">Kiểm tra đạt<\/option>/);
+  assert.match(html, /<option value="UNCHECKED">Chưa kiểm tra<\/option>/);
+  assert.match(html, /<option value="WARNING">Cảnh báo<\/option>/);
+  assert.match(html, /<option value="FAILED">Lỗi \/ Ngoại tuyến<\/option>/);
+  assert.match(html, /<option value="HAS_EVENTS">Có sự kiện<\/option>/);
 
   // Preserves search and Lưới / Danh sách switcher
   assert.match(html, /Lưới/);

@@ -4,6 +4,7 @@ import { apiClient } from '@/src/shared/api/client';
 import { useRealtimeRefresh } from '@/src/shared/api/realtime';
 import { formatDateTime } from '@/src/shared/lib/formatters';
 import { frameTimeOffset, frameTimingLabel } from './screen-evidence-time';
+import { canReplayEvidenceItem, filterEvidenceForScope } from './screen-evidence-guard';
 
 interface Frame {
   frame_id: string;
@@ -170,24 +171,30 @@ export function ScreenEvidencePanel({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [forbidden, setForbidden] = useState(false);
   const refreshRequestIdRef = useRef(0);
   const captureRequestIdRef = useRef(0);
 
-  useEffect(() => {
-    // Invalidate any in-flight responses from the previous session/agent/evidence
+  const resetViewState = useCallback(() => {
     refreshRequestIdRef.current += 1;
     captureRequestIdRef.current += 1;
-    setAgent(agentId || '');
     setSelectedId(evidenceId || '');
     setItems([]);
     setPending(undefined);
     setFrameIndex(0);
     setError('');
+    setForbidden(false);
     setLoading(true);
     if (!evidenceId) {
       onCountChange?.(null);
     }
-  }, [agentId, evidenceId, sessionId, onCountChange]);
+  }, [evidenceId, onCountChange]);
+
+  useEffect(() => {
+    // Invalidate any in-flight responses when parent session/agent/evidence props change
+    setAgent(agentId || '');
+    resetViewState();
+  }, [agentId, evidenceId, sessionId, resetViewState]);
 
   const refresh = useCallback(async () => {
     const reqId = ++refreshRequestIdRef.current;
@@ -197,21 +204,27 @@ export function ScreenEvidencePanel({
         { params: { agent_id: agent || undefined } },
       );
       if (reqId !== refreshRequestIdRef.current) return;
-      const next = evidenceId ? values.filter((value) => value.id === evidenceId) : values;
+      const next = filterEvidenceForScope(values, agent, evidenceId);
       setItems(next);
+      setForbidden(false);
       if (!evidenceId) {
         onCountChange?.(next.length);
       }
       setError('');
     } catch (err: any) {
       if (reqId !== refreshRequestIdRef.current) return;
+      // Clear stale items so evidence from a previously selected machine NEVER lingers
+      setItems([]);
+      setPending(undefined);
       if (!evidenceId) {
         onCountChange?.(null);
       }
       const status = err?.statusCode ?? err?.status;
       if (status === 403) {
+        setForbidden(true);
         throw new Error('Bạn không có quyền xem ảnh bằng chứng của máy trạm này.');
       }
+      setForbidden(false);
       throw err;
     } finally {
       if (reqId === refreshRequestIdRef.current) {
@@ -266,11 +279,15 @@ export function ScreenEvidencePanel({
   }, [pending?.id, pending?.status, refresh]);
 
   const selected = items.find((value) => value.id === selectedId) || items[0];
+  const canReplaySelected = Boolean(
+    selected?.replay_available && (!agent || selected.agent_id === agent),
+  );
   const frame = selected?.frames[Math.min(frameIndex, Math.max(0, selected.frames.length - 1))];
 
   const capture = async (mode: 'SNAPSHOT' | 'REPLAY') => {
     const target = mode === 'REPLAY' ? selected?.agent_id : agent;
     if (!target) return;
+    if (mode === 'REPLAY' && agent && target !== agent) return;
     const reqId = ++captureRequestIdRef.current;
     setBusy(true);
     setError('');
@@ -300,24 +317,33 @@ export function ScreenEvidencePanel({
   };
 
   const waiting = busy || Boolean(pending && ['capturing', 'uploading'].includes(pending.status));
+  const actionsDisabled = loading || forbidden || Boolean(error) || waiting;
+  const canReplay = canReplayEvidenceItem({
+    selected,
+    agent,
+    loading,
+    forbidden,
+    error,
+    waiting,
+  });
 
   return (
-    <section className="border border-border rounded-sm p-3.5 space-y-3 bg-surface">
+    <section className="border border-border rounded-lg p-4 space-y-3 bg-surface">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="font-semibold text-xs uppercase tracking-wider text-text">
+          <h3 className="font-semibold text-sm text-text">
             Ảnh màn hình &amp; bằng chứng
           </h3>
-          <p className="text-[11px] text-text-muted mt-0.5">
+          <p className="text-xs text-text-muted mt-0.5">
             Ảnh được chụp tại thời điểm ghi nhận bên dưới. Không phải video trực tiếp.
           </p>
         </div>
         <button
           type="button"
-          className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline cursor-pointer"
+          className="inline-flex items-center gap-1 text-xs font-semibold text-primary-dark hover:underline cursor-pointer"
           onClick={() => refresh().catch((err) => setError(err.message))}
         >
-          <RefreshCw className="w-3 h-3" />
+          <RefreshCw className="w-3.5 h-3.5" />
           Làm mới
         </button>
       </div>
@@ -327,11 +353,12 @@ export function ScreenEvidencePanel({
           <span className="text-text-muted font-medium">Lọc theo máy trạm:</span>
           <select
             value={agent}
-            className="border border-border rounded px-2 py-1 bg-surface text-xs"
+            aria-label="Chọn máy trạm xem ảnh bằng chứng"
+            className="border border-border rounded-md px-2.5 py-1.5 bg-surface text-xs"
             onChange={(event) => {
+              // Immediately isolate view state and invalidate in-flight requests for previous machine
               setAgent(event.target.value);
-              setSelectedId('');
-              setFrameIndex(0);
+              resetViewState();
             }}
           >
             <option value="">Tất cả máy</option>
@@ -348,20 +375,20 @@ export function ScreenEvidencePanel({
         <div className="flex flex-wrap gap-2 text-xs">
           <button
             type="button"
-            disabled={!agent || waiting}
-            className="inline-flex items-center gap-1.5 border border-border bg-surface hover:bg-surface-subtle rounded px-2.5 py-1.5 font-medium disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            disabled={!agent || actionsDisabled}
+            className="inline-flex items-center gap-1.5 border border-border bg-surface hover:bg-surface-subtle rounded-md px-3 py-1.5 font-medium disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors"
             onClick={() => capture('SNAPSHOT')}
           >
-            <Camera className="w-3.5 h-3.5 text-primary" />
+            <Camera className="w-3.5 h-3.5 text-primary-dark" />
             <span>Yêu cầu ảnh hiện tại{agent ? ` · ${agent}` : ''}</span>
           </button>
           <button
             type="button"
-            disabled={!selected?.replay_available || waiting}
-            className="inline-flex items-center gap-1.5 border border-border bg-surface hover:bg-surface-subtle rounded px-2.5 py-1.5 font-medium disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            disabled={!canReplay}
+            className="inline-flex items-center gap-1.5 border border-border bg-surface hover:bg-surface-subtle rounded-md px-3 py-1.5 font-medium disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors"
             onClick={() => capture('REPLAY')}
           >
-            <History className="w-3.5 h-3.5 text-primary" />
+            <History className="w-3.5 h-3.5 text-primary-dark" />
             <span>Lấy ảnh trước / sau sự kiện</span>
           </button>
         </div>

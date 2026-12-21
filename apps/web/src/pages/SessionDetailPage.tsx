@@ -13,6 +13,7 @@ import {
   getSession,
   listSecurityEvents,
   updateSessionStatus,
+  getSessionHeaderActions,
   SessionHeader,
   SessionLifecycleStepper,
   SessionEnvironmentCard,
@@ -22,6 +23,8 @@ import {
   FinishSessionModal,
   InterveneStatusModal,
 } from '@/src/features/exam-sessions';
+import { mergeMutatedSession } from '@/src/features/exam-sessions/model/sessionState';
+import { createSingleFlightController } from '@/src/shared/lib/singleFlight';
 import {
   WorkstationGrid,
   WorkstationInspectModal,
@@ -30,7 +33,7 @@ import {
 import { listGateways, GatewayOperationalState } from '@/src/features/gateways/services/gatewayApi';
 import { PolicySummaryCard } from '@/src/features/security-policy';
 import { ActivityFeed, ActivityDetailModal } from '@/src/features/recent-activity';
-import { AlertPanel, countEventsByAgent, mergeSecurityEvents } from '@/src/features/alerts';
+import { AlertPanel, mergeSecurityEvents } from '@/src/features/alerts';
 import { useRealtimeRefresh } from '@/src/shared/api/realtime';
 import { Spinner } from '@/src/shared/ui/spinner';
 import { Modal } from '@/src/shared/ui/modal';
@@ -77,64 +80,119 @@ export const SessionDetailPage: React.FC = () => {
     return session.workstations.find((w) => w.id === inspectingWorkstationId) || null;
   }, [session, inspectingWorkstationId]);
 
-  const eventCountsByAgent = useMemo(
-    () => countEventsByAgent(session?.security_events || []),
-    [session?.security_events],
-  );
+  // Remove FE-derived per-agent event count from grid cards (only used by AlertPanel now)
+  const [stalePollWarning, setStalePollWarning] = useState<string | null>(null);
 
   // Auto-polling toggle for active phases
   const [autoPoll] = useState<boolean>(true);
 
+  const activeSessionIdRef = React.useRef<string | undefined>(sessionId);
   const gatewayForbiddenForRef = React.useRef<string | null>(null);
-  const sessionRequestIdRef = React.useRef(0);
-  const gatewayRequestIdRef = React.useRef(0);
+  const sessionFlightRef = React.useRef(createSingleFlightController());
+  const gatewayFlightRef = React.useRef(createSingleFlightController());
+  const historyOffsetRef = React.useRef(0);
+  const isLoadingMoreRef = React.useRef(false);
   const [gatewayStateNote, setGatewayStateNote] = useState<string | null>(null);
 
-  const fetchSessionData = useCallback(async (isBackground = false) => {
-    if (!sessionId) return;
-    const reqId = ++sessionRequestIdRef.current;
-    if (!isBackground) setIsRefreshing(true);
+  // Reset all session-scoped state immediately when switching route /sessions/:sessionId
+  useEffect(() => {
+    activeSessionIdRef.current = sessionId;
+    sessionFlightRef.current.reset();
+    gatewayFlightRef.current.reset();
+    historyOffsetRef.current = 0;
+    isLoadingMoreRef.current = false;
+    gatewayForbiddenForRef.current = null;
+    setSession(null);
+    setGatewayState(null);
+    setGatewayStateNote(null);
+    setHasEventGap(false);
+    setStalePollWarning(null);
     setErrorMsg(null);
-
-    try {
-      const data = await getSession(sessionId);
-      if (reqId !== sessionRequestIdRef.current) return;
-      setSession((prev) => {
-        // Preserve already-loaded older security events across polls/refreshes for the same session
-        if (prev && prev.id === data.id && prev.security_events.length > 0) {
-          const { items, has_gap } = mergeSecurityEvents(
-            prev.security_events,
-            data.security_events,
-            { mode: 'prepend' },
-          );
-          if (has_gap) setHasEventGap(true);
-          const serverTotal = data.security_events_total ?? items.length;
-          return {
-            ...data,
-            security_events: items,
-            security_events_total: has_gap ? serverTotal : Math.max(serverTotal, items.length),
-          };
-        }
-        setHasEventGap(false);
-        return data;
-      });
-    } catch (err: any) {
-      if (reqId !== sessionRequestIdRef.current) return;
-      if (!isBackground) {
-        setErrorMsg(err.message || 'Không thể tải thông tin ca thi.');
-      }
-    } finally {
-      if (reqId === sessionRequestIdRef.current) {
-        setIsLoading(false);
-        setIsRefreshing(false);
-      }
-    }
+    setActionError(null);
+    setInspectingWorkstationId(null);
+    setSelectedActivity(null);
+    setIsLoading(true);
   }, [sessionId]);
 
-  // Fetch authoritative Gateway operational health from /api/v2/gateways (never mock)
+  // Single-flight fetch prevents slow polls from starving/canceling each other
+  const fetchSessionData = useCallback(
+    async (options?: { isBackground?: boolean; forceResyncEvents?: boolean }) => {
+      const targetSessionId = sessionId;
+      if (!targetSessionId) return;
+      const isBackground = Boolean(options?.isBackground);
+      const forceResyncEvents = Boolean(options?.forceResyncEvents);
+
+      await sessionFlightRef.current.run(async () => {
+        if (!isBackground) setIsRefreshing(true);
+        if (!isBackground) setErrorMsg(null);
+
+        try {
+          const data = await getSession(targetSessionId);
+          // Ignore response only if user navigated to a different session
+          if (activeSessionIdRef.current !== targetSessionId) return;
+
+          setStalePollWarning(null);
+          setSession((prev) => {
+            // Force resync clears gap warning and re-anchors history offset to Backend offset=0 window
+            if (forceResyncEvents || !prev || prev.id !== data.id || prev.security_events.length === 0) {
+              historyOffsetRef.current = data.security_events.length;
+              setHasEventGap(false);
+              return data;
+            }
+
+            // While load-more is in flight, update session metadata without racing history offsets
+            if (isLoadingMoreRef.current) {
+              return {
+                ...data,
+                security_events: prev.security_events,
+                security_events_total: Math.max(
+                  data.security_events_total ?? 0,
+                  prev.security_events_total ?? prev.security_events.length,
+                ),
+              };
+            }
+
+            const { items, has_gap } = mergeSecurityEvents(
+              prev.security_events,
+              data.security_events,
+              { mode: 'prepend' },
+            );
+            if (has_gap) {
+              historyOffsetRef.current = items.length;
+              setHasEventGap(true);
+            } else {
+              // Advance contiguous history offset only by genuinely new prepended items
+              const addedCount = items.length - prev.security_events.length;
+              historyOffsetRef.current = Math.max(historyOffsetRef.current + addedCount, data.security_events.length);
+            }
+            const serverTotal = data.security_events_total ?? items.length;
+            return {
+              ...data,
+              security_events: items,
+              security_events_total: has_gap ? serverTotal : Math.max(serverTotal, items.length),
+            };
+          });
+        } catch (err: any) {
+          if (activeSessionIdRef.current !== targetSessionId) return;
+          if (isBackground) {
+            setStalePollWarning('Không thể cập nhật dữ liệu mới nhất — đang hiển thị lần tải trước.');
+          } else {
+            setErrorMsg(err.message || 'Không thể tải thông tin ca thi.');
+          }
+        } finally {
+          if (activeSessionIdRef.current === targetSessionId) {
+            setIsLoading(false);
+            setIsRefreshing(false);
+          }
+        }
+      });
+    },
+    [sessionId],
+  );
+
+  // Single-flight authoritative Gateway operational health from /api/v2/gateways (never mock)
   const gatewayId = session?.gateway_id || null;
   const fetchGatewayState = useCallback(async () => {
-    const reqId = ++gatewayRequestIdRef.current;
     if (!gatewayId) {
       setGatewayState(null);
       setGatewayStateNote(null);
@@ -144,34 +202,41 @@ export const SessionDetailPage: React.FC = () => {
     if (gatewayForbiddenForRef.current === gatewayId) {
       return;
     }
-    try {
-      const list = await listGateways();
-      if (reqId !== gatewayRequestIdRef.current) return;
-      setGatewayState(list.find((gw) => gw.gateway_id === gatewayId) || null);
-      setGatewayStateNote(null);
-    } catch (err: unknown) {
-      if (reqId !== gatewayRequestIdRef.current) return;
-      setGatewayState(null);
-      if (err instanceof ApiError && err.statusCode === 403) {
-        gatewayForbiddenForRef.current = gatewayId;
-        setGatewayStateNote('Không có quyền xem trạng thái Gateway');
-      } else {
+    const targetSessionId = sessionId;
+    await gatewayFlightRef.current.run(async () => {
+      try {
+        const list = await listGateways();
+        if (activeSessionIdRef.current !== targetSessionId) return;
+        setGatewayState(list.find((gw) => gw.gateway_id === gatewayId) || null);
         setGatewayStateNote(null);
+      } catch (err: unknown) {
+        if (activeSessionIdRef.current !== targetSessionId) return;
+        setGatewayState(null);
+        if (err instanceof ApiError && err.statusCode === 403) {
+          gatewayForbiddenForRef.current = gatewayId;
+          setGatewayStateNote('Không có quyền xem trạng thái Gateway');
+        } else {
+          setGatewayStateNote('Không thể cập nhật trạng thái Gateway');
+        }
       }
-    }
-  }, [gatewayId]);
+    });
+  }, [gatewayId, sessionId]);
 
   const handleLoadMoreEvents = useCallback(async () => {
-    if (!session || isLoadingMoreEvents) return;
-    const loadedCount = session.security_events.length;
+    if (!session || isLoadingMoreRef.current) return;
+    const targetSessionId = session.id;
+    const requestOffset = historyOffsetRef.current;
+    isLoadingMoreRef.current = true;
     setIsLoadingMoreEvents(true);
     try {
-      const page = await listSecurityEvents(session.id, {
-        offset: loadedCount,
+      const page = await listSecurityEvents(targetSessionId, {
+        offset: requestOffset,
         limit: 200,
       });
+      if (activeSessionIdRef.current !== targetSessionId) return;
+      historyOffsetRef.current = requestOffset + page.items.length;
       setSession((prev) => {
-        if (!prev || prev.id !== session.id) return prev;
+        if (!prev || prev.id !== targetSessionId) return prev;
         const { items } = mergeSecurityEvents(
           prev.security_events,
           page.items as SecurityEvent[],
@@ -184,15 +249,22 @@ export const SessionDetailPage: React.FC = () => {
         };
       });
     } catch (err: any) {
-      setActionError(err.message || 'Không thể tải thêm lịch sử sự kiện.');
+      if (activeSessionIdRef.current === targetSessionId) {
+        setActionError(err.message || 'Không thể tải thêm lịch sử sự kiện.');
+      }
     } finally {
+      isLoadingMoreRef.current = false;
       setIsLoadingMoreEvents(false);
     }
-  }, [session, isLoadingMoreEvents]);
+  }, [session]);
+
+  const handleResyncEvents = useCallback(() => {
+    void fetchSessionData({ isBackground: false, forceResyncEvents: true });
+  }, [fetchSessionData]);
 
   // Initial load
   useEffect(() => {
-    fetchSessionData(false);
+    void fetchSessionData({ isBackground: false });
   }, [fetchSessionData]);
 
   useEffect(() => {
@@ -200,11 +272,11 @@ export const SessionDetailPage: React.FC = () => {
   }, [fetchGatewayState]);
 
   useRealtimeRefresh(() => {
-    fetchSessionData(true);
+    void fetchSessionData({ isBackground: true });
     void fetchGatewayState();
   }, ['sessions', 'agents', 'commands', 'api']);
 
-  // Auto-polling when deploying, preflight, running, or readiness phases
+  // Auto-polling when deploying, preflight, running, or readiness phases (coalesced single-flight)
   const sessionStatus = session?.status;
   useEffect(() => {
     if (!autoPoll || !sessionStatus) return;
@@ -217,15 +289,20 @@ export const SessionDetailPage: React.FC = () => {
     const intervalMs = isFastPolling ? 2000 : 10000;
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        fetchSessionData(true);
+        void fetchSessionData({ isBackground: true });
+        void fetchGatewayState();
       }
     }, intervalMs);
 
     return () => clearInterval(timer);
-  }, [autoPoll, sessionStatus, fetchSessionData]);
+  }, [autoPoll, sessionStatus, fetchSessionData, fetchGatewayState]);
 
+  // Safe mutation updater: NEVER overwrite full SessionDetailView (events, examiners, total)
+  // with a partial mutation response — merge lifecycle fields and trigger background resync.
   const handleSessionUpdated = (updated: ExamSession) => {
-    setSession(updated);
+    setSession((prev) => mergeMutatedSession(prev, updated));
+    void fetchSessionData({ isBackground: true });
+    void fetchGatewayState();
   };
 
   const handleMarkReady = async () => {
@@ -278,7 +355,7 @@ export const SessionDetailPage: React.FC = () => {
     setActionError(null);
     try {
       await assignSessionExaminers(session.id, draftExaminerIds);
-      await fetchSessionData(true);
+      await fetchSessionData({ isBackground: true });
       setIsAssignExaminersOpen(false);
     } catch (err: any) {
       setActionError(err.message || 'Không thể cập nhật danh sách giám thị.');
@@ -304,7 +381,7 @@ export const SessionDetailPage: React.FC = () => {
         <h2 className="text-base font-bold text-text mb-1">Lỗi tải dữ liệu</h2>
         <p className="text-xs text-text-muted mb-4 max-w-sm">{errorMsg || 'Không tìm thấy ca thi.'}</p>
         <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => fetchSessionData(false)}>
+          <Button variant="secondary" size="sm" onClick={() => void fetchSessionData({ isBackground: false })}>
             Thử lại
           </Button>
           <Link to="/sessions">
@@ -321,13 +398,21 @@ export const SessionDetailPage: React.FC = () => {
   const isCompleted =
     session.status === 'FINISHED' ||
     session.status === 'NORMAL';
+  const headerActions = getSessionHeaderActions({
+    status: session.status,
+    gatewayId: session.gateway_id,
+    hasPolicy: Boolean(session.policy),
+  });
 
   return (
     <div className="flex flex-col min-h-full w-full overflow-x-hidden">
       {/* 1. Session Header */}
       <SessionHeader
         session={session}
-        onRefresh={() => fetchSessionData(false)}
+        onRefresh={() => {
+          void fetchSessionData({ isBackground: false });
+          void fetchGatewayState();
+        }}
         isRefreshing={isRefreshing}
         onOpenDeployModal={() => setIsDeployModalOpen(true)}
         onMarkReady={handleMarkReady}
@@ -339,8 +424,13 @@ export const SessionDetailPage: React.FC = () => {
 
       {/* 2. Main Content Canvas */}
       <div className="w-full max-w-[1600px] mx-auto p-4 sm:p-6 lg:p-8 space-y-5 flex-1 min-w-0">
+        {stalePollWarning && (
+          <div role="status" className="px-3.5 py-2 bg-warning-soft/70 border border-warning/30 rounded-lg text-xs text-warning-dark">
+            {stalePollWarning}
+          </div>
+        )}
         {actionError && (
-          <div className="p-3 bg-error-soft border border-error/30 rounded text-xs text-error-dark">
+          <div role="alert" className="p-3 bg-error-soft border border-error/30 rounded-lg text-xs text-error-dark">
             {actionError}
           </div>
         )}
@@ -371,6 +461,7 @@ export const SessionDetailPage: React.FC = () => {
               : setInspectingWorkstationId(wsOrId.id)
           }
           onLoadMoreEvents={handleLoadMoreEvents}
+          onResyncEvents={handleResyncEvents}
           isLoadingMoreEvents={isLoadingMoreEvents}
         />
 
@@ -422,7 +513,7 @@ export const SessionDetailPage: React.FC = () => {
               )}
             </div>
 
-            {/* 2. Chính sách bảo mật */}
+            {/* 2. Chính sách bảo mật (uses shared action matrix matching Backend) */}
             <PolicySummaryCard
               policy={session.policy}
               status={session.status}
@@ -430,7 +521,7 @@ export const SessionDetailPage: React.FC = () => {
               gatewayPolicyHash={session.gateway_policy_hash}
               workstations={session.workstations}
               onDeployClick={() => setIsDeployModalOpen(true)}
-              canDeploy={session.status !== 'RUNNING' && !isCompleted}
+              canDeploy={headerActions.canDeployPolicy}
             />
 
             {/* 3. Hoạt động gần đây */}
@@ -446,9 +537,8 @@ export const SessionDetailPage: React.FC = () => {
             <WorkstationGrid
               workstations={session.workstations}
               sessionStatus={session.status}
-              eventCountsByAgent={eventCountsByAgent}
               onInspectWorkstation={(ws) => setInspectingWorkstationId(ws.id)}
-              onRefresh={() => fetchSessionData(false)}
+              onRefresh={() => void fetchSessionData({ isBackground: false })}
             />
           </div>
         </div>
@@ -510,7 +600,7 @@ export const SessionDetailPage: React.FC = () => {
               gatewayPolicyHash={session.gateway_policy_hash}
               workstations={session.workstations}
               onDeployClick={() => setIsDeployModalOpen(true)}
-              canDeploy={session.status !== 'RUNNING' && !isCompleted}
+              canDeploy={headerActions.canDeployPolicy}
             />
           </section>
 
@@ -519,9 +609,8 @@ export const SessionDetailPage: React.FC = () => {
             <WorkstationGrid
               workstations={session.workstations}
               sessionStatus={session.status}
-              eventCountsByAgent={eventCountsByAgent}
               onInspectWorkstation={(ws) => setInspectingWorkstationId(ws.id)}
-              onRefresh={() => fetchSessionData(false)}
+              onRefresh={() => void fetchSessionData({ isBackground: false })}
             />
           </section>
 

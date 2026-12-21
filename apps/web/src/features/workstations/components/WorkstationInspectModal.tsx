@@ -22,6 +22,7 @@ import {
   PolicyStateBadge,
 } from './WorkstationStatusBadge';
 import { listTargetCommands, retryWorkstationPreflight } from '../services/workstationApi';
+import { listSecurityEvents } from '@/src/features/exam-sessions/services/sessionApi';
 import { Workstation, ExamSession, SecurityEvent, CommandItem, SessionStatus } from '@/src/domain';
 import { formatDateTime, formatRelativeTime } from '@/src/shared/lib/formatters';
 import { SERVICE_HEALTH_LABELS, UI_LABELS } from '@/src/shared/config/labels';
@@ -30,8 +31,8 @@ import {
   classifySecurityEvent,
   describeSecurityEventKind,
   extractEventEvidenceId,
+  mergeSecurityEvents,
   normalizeEventResult,
-  summarizeSecurityEvents,
 } from '@/src/features/alerts';
 
 export type InspectModalTab = 'overview' | 'diagnostics' | 'evidence' | 'commands';
@@ -127,9 +128,19 @@ export const WorkstationInspectModal: React.FC<WorkstationInspectModalProps> = (
   const [commandsError, setCommandsError] = useState<string | null>(null);
   const commandsRequestIdRef = useRef(0);
 
+  // Dedicated per-agent security event log (P2-04: never rely only on session-wide newest 200)
+  const [agentEvents, setAgentEvents] = useState<SecurityEvent[]>([]);
+  const [agentEventsTotal, setAgentEventsTotal] = useState<number | null>(null);
+  const [agentEventsOffset, setAgentEventsOffset] = useState<number>(0);
+  const [agentEventsLoading, setAgentEventsLoading] = useState<boolean>(false);
+  const [agentEventsLoadingMore, setAgentEventsLoadingMore] = useState<boolean>(false);
+  const [agentEventsError, setAgentEventsError] = useState<string | null>(null);
+  const agentEventsRequestIdRef = useRef(0);
+
   useEffect(() => {
     if (isOpen && workstation) {
       commandsRequestIdRef.current += 1;
+      agentEventsRequestIdRef.current += 1;
       setActiveTab(initialTab);
       setFeedback(null);
       setEventsPage(1);
@@ -137,8 +148,64 @@ export const WorkstationInspectModal: React.FC<WorkstationInspectModalProps> = (
       setActualEvidenceCount(null);
       setCommands([]);
       setCommandsError(null);
+      setAgentEvents([]);
+      setAgentEventsTotal(null);
+      setAgentEventsOffset(0);
+      setAgentEventsError(null);
+      setAgentEventsLoading(false);
+      setAgentEventsLoadingMore(false);
     }
-  }, [isOpen, workstation?.id, initialTab]);
+  }, [isOpen, workstation?.id, sessionId, initialTab]);
+
+  const fetchAgentEvents = useCallback(
+    async (offset = 0, append = false) => {
+      if (!sessionId || !workstation?.id) return;
+      const reqId = ++agentEventsRequestIdRef.current;
+      if (append) setAgentEventsLoadingMore(true);
+      else setAgentEventsLoading(true);
+      setAgentEventsError(null);
+      try {
+        const page = await listSecurityEvents(sessionId, {
+          agent_id: workstation.id,
+          limit: 200,
+          offset,
+        });
+        if (reqId !== agentEventsRequestIdRef.current) return;
+        const incoming = page.items as SecurityEvent[];
+        setAgentEventsOffset(offset + incoming.length);
+        setAgentEventsTotal(page.total);
+        setAgentEvents((prev) =>
+          append
+            ? mergeSecurityEvents(prev, incoming, { mode: 'append' }).items
+            : incoming,
+        );
+      } catch (err: any) {
+        if (reqId !== agentEventsRequestIdRef.current) return;
+        const status = err?.statusCode ?? err?.status;
+        if (status === 403) {
+          setAgentEventsError('Bạn không có quyền xem nhật ký sự kiện của máy trạm này.');
+        } else {
+          setAgentEventsError(err.message || 'Không thể tải nhật ký sự kiện của máy trạm.');
+        }
+        if (!append) {
+          setAgentEvents([]);
+          setAgentEventsTotal(null);
+        }
+      } finally {
+        if (reqId === agentEventsRequestIdRef.current) {
+          setAgentEventsLoading(false);
+          setAgentEventsLoadingMore(false);
+        }
+      }
+    },
+    [sessionId, workstation?.id],
+  );
+
+  useEffect(() => {
+    if (isOpen && activeTab === 'evidence' && sessionId && workstation?.id) {
+      void fetchAgentEvents(0, false);
+    }
+  }, [isOpen, activeTab, sessionId, workstation?.id, fetchAgentEvents]);
 
   const fetchCommands = useCallback(async () => {
     if (!workstation?.id) return;
@@ -167,18 +234,20 @@ export const WorkstationInspectModal: React.FC<WorkstationInspectModalProps> = (
 
   const wsEvents = useMemo(() => {
     if (!workstation) return [];
-    return securityEvents
-      .filter((event) => event && event.agent_id === workstation.id)
-      .sort((a, b) => String(b.occurred_at || '').localeCompare(String(a.occurred_at || '')));
-  }, [securityEvents, workstation]);
+    const source = sessionId ? agentEvents : securityEvents.filter((e) => e && e.agent_id === workstation.id);
+    return [...source].sort((a, b) =>
+      String(b.occurred_at || '').localeCompare(String(a.occurred_at || '')),
+    );
+  }, [sessionId, agentEvents, securityEvents, workstation]);
 
-  const eventSummary = useMemo(() => summarizeSecurityEvents(wsEvents), [wsEvents]);
   const eventsTotalPages = Math.max(1, Math.ceil(wsEvents.length / WS_EVENTS_PAGE_SIZE));
   const safeEventsPage = Math.min(eventsPage, eventsTotalPages);
   const visibleWsEvents = wsEvents.slice(
     (safeEventsPage - 1) * WS_EVENTS_PAGE_SIZE,
     safeEventsPage * WS_EVENTS_PAGE_SIZE,
   );
+  const hasMoreAgentEvents =
+    agentEventsTotal !== null && agentEventsOffset < agentEventsTotal;
 
   if (!workstation) return null;
 
@@ -338,54 +407,6 @@ export const WorkstationInspectModal: React.FC<WorkstationInspectModalProps> = (
                 </div>
               </div>
 
-              {/* Event Summary (single calm line when 0 events — no wall of zeros!) */}
-              <div className="pb-3.5 border-b border-border-subtle">
-                {wsEvents.length === 0 ? (
-                  <p className="text-xs text-text-muted">
-                    Chưa ghi nhận sự kiện trong phạm vi dữ liệu đã tải.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <h4 className="text-xs font-semibold text-text-muted">
-                        Sự kiện trong phạm vi đã tải
-                      </h4>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('evidence')}
-                        className="text-xs font-semibold text-primary hover:underline cursor-pointer"
-                      >
-                        Xem bằng chứng →
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-4 gap-3 text-center sm:text-left">
-                      <div>
-                        <div className="font-mono text-lg font-bold text-text">{eventSummary.loaded_count}</div>
-                        <div className="text-xs text-text-muted">Tổng</div>
-                      </div>
-                      <div>
-                        <div className="font-mono text-lg font-bold text-warning-dark">{eventSummary.policy_violation_count}</div>
-                        <div className="text-xs text-text-muted">Vi phạm</div>
-                      </div>
-                      <div>
-                        <div className="font-mono text-lg font-bold text-primary-dark">{eventSummary.technical_alert_count}</div>
-                        <div className="text-xs text-text-muted">Lỗi kỹ thuật</div>
-                      </div>
-                      <div>
-                        <div className="font-mono text-lg font-bold">
-                          <span className="text-success-dark">{eventSummary.blocked_count}</span>
-                          <span className="text-text-subtle font-normal"> / </span>
-                          <span className={eventSummary.failed_count > 0 ? 'text-error-dark' : 'text-text-muted'}>
-                            {eventSummary.failed_count}
-                          </span>
-                        </div>
-                        <div className="text-xs text-text-muted">Đã chặn / Lỗi xử lý</div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
               {/* Machine Info: grouped heading with tight label-over-value pairs, hide empty optional fields */}
               <div className="space-y-2.5 pb-3.5 border-b border-border-subtle">
                 <h4 className="text-xs font-semibold text-text-muted">Thông tin máy</h4>
@@ -521,11 +542,12 @@ export const WorkstationInspectModal: React.FC<WorkstationInspectModalProps> = (
               </div>
 
               {rawChecks.length === 0 ? (
-                <div className="py-12 text-center space-y-1.5">
+                <div className="py-10 text-center space-y-1.5">
                   <Clock className="w-6 h-6 text-text-subtle mx-auto" />
                   <p className="font-semibold text-text">Chưa có kết quả kiểm tra chi tiết</p>
-                  <p className="text-text-muted max-w-sm mx-auto">
-                    Agent Service hiện chỉ phản hồi trạng thái sống (<span className="font-mono">HEALTH_CHECK</span>), chưa gửi danh sách kiểm tra từng hạng mục lên máy chủ.
+                  <p className="text-text-muted max-w-md mx-auto leading-relaxed">
+                    Thao tác <strong>Chạy lại tiền kiểm</strong> chỉ gửi yêu cầu <span className="font-mono">HEALTH_CHECK</span> xuống máy trạm.
+                    Agent Service hiện chưa gửi báo cáo từng tiêu chí kiểm tra lên Backend.
                   </p>
                 </div>
               ) : (
@@ -621,12 +643,33 @@ export const WorkstationInspectModal: React.FC<WorkstationInspectModalProps> = (
                 </div>
               )}
 
-              <div className="space-y-2 pt-2 border-t border-border-subtle">
-                <h4 className="font-bold text-[11px] uppercase tracking-wider text-text-muted">
-                  Nhật ký sự kiện ({wsEvents.length})
-                </h4>
+              <div className="space-y-2.5 pt-2 border-t border-border-subtle">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-semibold text-xs text-text">
+                    Nhật ký sự kiện riêng của máy
+                    {agentEventsTotal !== null ? ` (${agentEventsTotal})` : ''}
+                  </h4>
+                  {sessionId && (
+                    <button
+                      type="button"
+                      onClick={() => void fetchAgentEvents(0, false)}
+                      disabled={agentEventsLoading}
+                      className="text-xs font-medium text-primary-dark hover:underline cursor-pointer disabled:opacity-50"
+                    >
+                      Làm mới
+                    </button>
+                  )}
+                </div>
 
-                {wsEvents.length === 0 ? (
+                {agentEventsError ? (
+                  <p role="alert" className="py-3 px-3 bg-error-soft border border-error/30 rounded-md text-xs text-error-dark">
+                    {agentEventsError}
+                  </p>
+                ) : agentEventsLoading && wsEvents.length === 0 ? (
+                  <div className="py-6 flex items-center justify-center">
+                    <Spinner size="sm" label="Đang tải nhật ký máy trạm..." />
+                  </div>
+                ) : wsEvents.length === 0 ? (
                   <p className="py-4 text-center text-text-muted">
                     Chưa ghi nhận sự kiện nào cho máy này.
                   </p>
@@ -721,6 +764,19 @@ export const WorkstationInspectModal: React.FC<WorkstationInspectModalProps> = (
                       })}
                     </div>
 
+                    {hasMoreAgentEvents && (
+                      <div className="flex justify-center pt-1">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          isLoading={agentEventsLoadingMore}
+                          onClick={() => void fetchAgentEvents(agentEventsOffset, true)}
+                        >
+                          Tải thêm lịch sử ({wsEvents.length}/{agentEventsTotal})
+                        </Button>
+                      </div>
+                    )}
                     {eventsTotalPages > 1 && (
                       <div className="flex items-center justify-between text-xs text-text-muted pt-1">
                         <span>Trang <strong className="font-mono text-text">{safeEventsPage}</strong>/{eventsTotalPages}</span>

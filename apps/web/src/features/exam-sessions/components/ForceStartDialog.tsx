@@ -3,6 +3,7 @@ import { ShieldAlert, Play, AlertTriangle } from 'lucide-react';
 import { Modal } from '@/src/shared/ui/modal';
 import { Button } from '@/src/shared/ui/button';
 import { forceStartSession, startSession } from '../services/sessionApi';
+import { getSessionHeaderActions } from '../model/lifecycle';
 import { ExamSession } from '@/src/domain';
 import { UI_LABELS } from '@/src/shared/config/labels';
 
@@ -19,25 +20,31 @@ export const ForceStartDialog: React.FC<ForceStartDialogProps> = ({
   session,
   onSuccess,
 }) => {
-  const [reason, setReason] = useState<string>('Giám thị xác nhận máy trạm đạt yêu cầu phòng thi.');
+  const [reason, setReason] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const nonReadyCount = session.workstations.filter((w) => w.status !== 'READY').length;
+  const actions = getSessionHeaderActions({
+    status: session.status,
+    gatewayId: session.gateway_id,
+    hasPolicy: Boolean(session.policy),
+  });
+  const requiresForceReason = actions.canForceStart && !actions.canStartNormally;
+  const nonReadyCount = session.workstations.filter(
+    (w) => w.connection_status !== 'ONLINE' || w.preflight_status !== 'PASSED',
+  ).length;
 
   const handleConfirm = async () => {
-    const isPipeline = session.gateway_id !== null;
-    if (session.status !== 'READY' && !reason.trim()) {
+    if (requiresForceReason && !reason.trim()) {
       setErrorMsg('Vui lòng nhập lý do trước khi bắt đầu ca thi khi còn cảnh báo.');
       return;
     }
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const res =
-        session.status === 'READY'
-          ? await startSession(session.id, isPipeline)
-          : await forceStartSession(session.id, reason.trim(), isPipeline);
+      const res = actions.canStartNormally
+        ? await startSession(session.id, actions.isPipeline)
+        : await forceStartSession(session.id, reason.trim(), actions.isPipeline);
       onSuccess(res.session);
       onClose();
     } catch (err: any) {
@@ -79,16 +86,17 @@ export const ForceStartDialog: React.FC<ForceStartDialogProps> = ({
           </p>
         )}
 
-        {session.status !== 'READY' && (
+        {requiresForceReason && (
           <div>
-            <label className="text-xs font-sans font-bold uppercase tracking-wider text-text-muted block mb-1">
-              Lý do bắt đầu sớm (ghi vào nhật ký ca thi)
+            <label className="text-xs font-sans font-semibold text-text-muted block mb-1">
+              Lý do bắt đầu khi còn cảnh báo (ghi vào nhật ký ca thi) *
             </label>
             <textarea
               value={reason}
               onChange={(e) => setReason(e.target.value)}
+              placeholder="Nhập lý do cho phép bắt đầu ca thi..."
               rows={2}
-              className="w-full text-xs font-sans bg-surface text-text border border-border rounded p-2 focus:outline-none focus:ring-1 focus:ring-primary"
+              className="w-full text-sm font-sans bg-surface text-text border border-border rounded-md p-2.5 focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
         )}

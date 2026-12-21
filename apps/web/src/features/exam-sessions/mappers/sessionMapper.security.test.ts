@@ -264,7 +264,7 @@ test('prefers DB OFFLINE over stale 30s presence ONLINE', () => {
   assert.equal(ws.status, 'OFFLINE');
 });
 
-test('never treats empty or mismatched policy hashes as compliant and avoids conflating readiness FAILED with policy FAILED', () => {
+test('never treats empty or mismatched policy hashes as compliant and preserves accurate Backend APPLIED/FAILED when preflight failed', () => {
   const session = normalizeSession({
     id: 'SES-HASH',
     status: 'PREFLIGHT',
@@ -272,13 +272,15 @@ test('never treats empty or mismatched policy hashes as compliant and avoids con
     agents: [
       { id: 'AGT-EMPTY', presence_health: 'ONLINE', policy_status: 'PENDING' },
       { id: 'AGT-OLD', presence_health: 'ONLINE', policy_status: 'APPLIED' },
-      { id: 'AGT-AMBIG', presence_health: 'ONLINE', policy_status: 'FAILED' },
+      { id: 'AGT-POL-FAIL', presence_health: 'ONLINE', policy_status: 'FAILED' },
+      { id: 'AGT-POL-OK-PRE-FAIL', presence_health: 'ONLINE', policy_status: 'APPLIED' },
       { id: 'AGT-OK', presence_health: 'ONLINE', policy_status: 'APPLIED' },
     ],
     workstations: {
       'AGT-EMPTY': { readiness: 'READY', desired_policy_hash: '', actual_policy_hash: '', policy_compliant: true },
       'AGT-OLD': { readiness: 'READY', desired_policy_hash: 'hash-old', actual_policy_hash: 'hash-old', policy_compliant: true },
-      'AGT-AMBIG': { readiness: 'FAILED', desired_policy_hash: 'hash-current', actual_policy_hash: null },
+      'AGT-POL-FAIL': { readiness: 'FAILED', desired_policy_hash: 'hash-current', actual_policy_hash: null },
+      'AGT-POL-OK-PRE-FAIL': { readiness: 'FAILED', desired_policy_hash: '', actual_policy_hash: 'hash-current' },
       'AGT-OK': { readiness: 'READY', desired_policy_hash: 'hash-current', actual_policy_hash: 'hash-current' },
     },
   });
@@ -292,9 +294,15 @@ test('never treats empty or mismatched policy hashes as compliant and avoids con
   assert.equal(oldWs.policy_state, 'NON_COMPLIANT');
   assert.equal(oldWs.policy_compliant, false);
 
-  const ambigWs = session.workstations.find((w) => w.id === 'AGT-AMBIG')!;
-  assert.equal(ambigWs.preflight_status, 'FAILED');
-  assert.equal(ambigWs.policy_state, 'UNKNOWN');
+  const polFailWs = session.workstations.find((w) => w.id === 'AGT-POL-FAIL')!;
+  assert.equal(polFailWs.preflight_status, 'FAILED');
+  assert.equal(polFailWs.policy_state, 'FAILED');
+  assert.equal(polFailWs.policy_compliant, false);
+
+  const polOkPreFailWs = session.workstations.find((w) => w.id === 'AGT-POL-OK-PRE-FAIL')!;
+  assert.equal(polOkPreFailWs.preflight_status, 'FAILED');
+  assert.equal(polOkPreFailWs.policy_state, 'COMPLIANT');
+  assert.equal(polOkPreFailWs.policy_compliant, true);
 
   const okWs = session.workstations.find((w) => w.id === 'AGT-OK')!;
   assert.equal(okWs.policy_state, 'COMPLIANT');
@@ -363,4 +371,33 @@ test('uses deterministic ID and neutral result when security event fields are mi
   assert.match(s1.activity_log[0].message, /Chưa xác định/);
   assert.doesNotMatch(s1.activity_log[0].message, /THỰC THI/);
   assert.equal(s1.security_events_total, 250);
+});
+
+test('keeps composite status OFFLINE when connection is OFFLINE even if prior preflight PASSED', () => {
+  const session = normalizeSession({
+    id: 'SES-OFF-PASS',
+    status: 'RUNNING',
+    policy: { policy_hash: 'pol-1', profile: 'TEST' },
+    agents: [
+      {
+        id: 'AGT-OFF',
+        status: 'OFFLINE',
+        presence_health: 'OFFLINE',
+      },
+    ],
+    workstations: {
+      'AGT-OFF': {
+        readiness: 'READY',
+        desired_policy_hash: 'pol-1',
+        actual_policy_hash: 'pol-1',
+      },
+    },
+  });
+
+  const ws = session.workstations[0];
+  assert.equal(ws.connection_status, 'OFFLINE');
+  assert.equal(ws.preflight_status, 'PASSED');
+  assert.equal(ws.policy_state, 'COMPLIANT');
+  // OFFLINE must NEVER be promoted to READY composite status
+  assert.equal(ws.status, 'OFFLINE');
 });

@@ -71,14 +71,10 @@ export const CreateSessionForm: React.FC = () => {
     try {
       const agentList = await listAgents();
       setAgents(agentList);
-      if (agentList.length > 0) {
-        // If agents exist, select online agents by default
-        const onlineIds = agentList.filter((a) => a.status === 'ONLINE').map((a) => a.id);
-        if (onlineIds.length > 0) {
-          setSelectedWorkstations(onlineIds);
-        } else {
-          setSelectedWorkstations(agentList.map((a) => a.id));
-        }
+      // Only auto-select currently ONLINE agents; NEVER auto-select offline machines
+      const onlineIds = agentList.filter((a) => a.status === 'ONLINE').map((a) => a.id);
+      if (onlineIds.length > 0) {
+        setSelectedWorkstations(onlineIds);
       }
     } catch (err: any) {
       console.error('Failed to load agents:', err);

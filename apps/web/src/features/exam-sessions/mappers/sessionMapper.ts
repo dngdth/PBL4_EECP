@@ -95,7 +95,6 @@ function derivePolicyState(
   sessionWorkstation: any,
   sessionPolicyHash: string | null,
   hasSessionPolicy: boolean,
-  preflightStatus: Workstation['preflight_status'],
 ): { state: PolicyComplianceState; compliant: boolean | null } {
   const wsDesired =
     typeof sessionWorkstation?.desired_policy_hash === 'string' &&
@@ -111,20 +110,19 @@ function derivePolicyState(
   const agentPolicyStatus = String(agent?.policy_status || '').toUpperCase();
 
   // STRICT: COMPLIANT requires non-empty actual_policy_hash matching the current
-  // session's desired policy hash (never treat two empty/null hashes as matched).
+  // session's expected policy hash (never treat two empty/null hashes as matched,
+  // and reject stale desired_policy_hash mismatches).
   if (expected) {
-    if (actual && wsDesired && hashesMatch(actual, wsDesired) && hashesMatch(wsDesired, expected)) {
+    if (actual && hashesMatch(actual, expected) && (!wsDesired || hashesMatch(wsDesired, expected))) {
       return { state: 'COMPLIANT', compliant: true };
     }
     if (actual && !hashesMatch(actual, expected)) {
       return { state: 'NON_COMPLIANT', compliant: false };
     }
-    // Backend _policy_status() returns FAILED whenever readiness == FAILED,
-    // which cannot distinguish preflight failure from policy ACK failure.
+    // Trust Backend policy_status directly (fixed in fix/monitoring-state-accuracy
+    // to derive FAILED strictly from APPLY_POLICY commands, not preflight readiness).
     if (agentPolicyStatus === 'FAILED') {
-      return preflightStatus === 'FAILED'
-        ? { state: 'UNKNOWN', compliant: null }
-        : { state: 'FAILED', compliant: false };
+      return { state: 'FAILED', compliant: false };
     }
     return { state: 'PENDING', compliant: null };
   }
@@ -140,10 +138,13 @@ function deriveCompositeStatus(
   preflightStatus: Workstation['preflight_status'],
   policyState: PolicyComplianceState,
 ): Workstation['status'] {
+  // Never report a machine as READY when currently OFFLINE, even if an earlier preflight PASSED.
+  if (connectionStatus === 'OFFLINE') return 'OFFLINE';
   if (preflightStatus === 'FAILED' || policyState === 'FAILED') return 'FAILED';
-  if (preflightStatus === 'WARNING') return 'WARNING';
-  // READY strictly requires preflight PASSED AND policy not unconfirmed/non-compliant
+  if (preflightStatus === 'WARNING' || connectionStatus === 'DEGRADED') return 'WARNING';
+  // READY strictly requires currently ONLINE + preflight PASSED + policy compliant/not-applicable
   if (
+    connectionStatus === 'ONLINE' &&
     preflightStatus === 'PASSED' &&
     (policyState === 'COMPLIANT' || policyState === 'NOT_APPLICABLE')
   ) {
@@ -152,7 +153,6 @@ function deriveCompositeStatus(
   if (preflightStatus === 'PENDING' || (preflightStatus === 'PASSED' && policyState === 'PENDING')) {
     return 'PENDING';
   }
-  // When preflight is UNKNOWN, expose real connection state without promoting to READY
   return connectionStatus;
 }
 
@@ -188,7 +188,6 @@ function mapAgentToWorkstation(
     sessionWorkstation,
     sessionPolicyHash,
     hasSessionPolicy,
-    preflight_status,
   );
   const status = deriveCompositeStatus(connection_status, preflight_status, policy_state);
 
@@ -241,7 +240,6 @@ function mapLegacyWorkstations(
       val,
       sessionPolicyHash,
       hasSessionPolicy,
-      preflight_status,
     );
     const status = deriveCompositeStatus('UNKNOWN', preflight_status, policy_state);
 

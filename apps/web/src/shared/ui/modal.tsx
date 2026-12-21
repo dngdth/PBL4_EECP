@@ -2,6 +2,13 @@ import React, { useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '../lib/cn';
 
+// Track open modal stack so Escape closes ONLY the topmost modal and body scroll stays locked properly
+const openModalStack: symbol[] = [];
+let previousBodyOverflow: string | null = null;
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export interface ModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -23,13 +30,22 @@ export const Modal: React.FC<ModalProps> = ({
   const descriptionId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!isOpen) return;
+    const modalToken = Symbol('modal');
+    openModalStack.push(modalToken);
+    if (openModalStack.length === 1) {
+      previousBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
+
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
-    // Move focus inside dialog on open for keyboard & screen-reader users
+    // Move focus into dialog ONCE on open (never reset focus on polling re-renders!)
     const timer = window.setTimeout(() => {
       if (dialogRef.current && !dialogRef.current.contains(document.activeElement)) {
         dialogRef.current.focus();
@@ -37,19 +53,54 @@ export const Modal: React.FC<ModalProps> = ({
     }, 0);
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      const isTopmost = openModalStack[openModalStack.length - 1] === modalToken;
+      if (!isTopmost) return;
+
       if (e.key === 'Escape') {
-        onClose();
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables: HTMLElement[] = Array.from(
+          dialogRef.current.querySelectorAll(FOCUSABLE_SELECTOR),
+        ).filter((el): el is HTMLElement => el instanceof HTMLElement && el.offsetParent !== null);
+        if (focusables.length === 0) {
+          e.preventDefault();
+          dialogRef.current.focus();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey) {
+          if (active === first || active === dialogRef.current || !dialogRef.current.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !dialogRef.current.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
+
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener('keydown', handleKeyDown);
+      const idx = openModalStack.lastIndexOf(modalToken);
+      if (idx !== -1) openModalStack.splice(idx, 1);
+      if (openModalStack.length === 0 && previousBodyOverflow !== null) {
+        document.body.style.overflow = previousBodyOverflow;
+        previousBodyOverflow = null;
+      }
       if (previousFocusRef.current && previousFocusRef.current.isConnected) {
         previousFocusRef.current.focus();
       }
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -65,7 +116,7 @@ export const Modal: React.FC<ModalProps> = ({
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-text/40 backdrop-blur-xs transition-opacity"
-        onClick={onClose}
+        onClick={() => onCloseRef.current()}
         aria-hidden="true"
       />
 
@@ -78,13 +129,13 @@ export const Modal: React.FC<ModalProps> = ({
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
         className={cn(
-          'relative w-full bg-surface rounded-sm border border-border shadow-xl z-10 overflow-hidden flex flex-col max-h-[90vh] outline-none',
+          'relative w-full bg-surface rounded-lg border border-border shadow-xl z-10 overflow-hidden flex flex-col max-h-[90vh] outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
           maxWidthStyles[maxWidth],
         )}
       >
-        <div className="flex items-start justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-border-subtle bg-surface-subtle gap-3 shrink-0">
+        <div className="flex items-start justify-between px-5 sm:px-6 py-4 border-b border-border-subtle bg-surface-subtle gap-3 shrink-0">
           <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="text-lg font-semibold text-text truncate">
+            <h2 id={titleId} className="text-lg font-semibold text-text break-words leading-snug">
               {title}
             </h2>
             {description && (
@@ -95,15 +146,15 @@ export const Modal: React.FC<ModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="p-1.5 text-text-muted hover:text-text hover:bg-border-subtle rounded transition-colors shrink-0 cursor-pointer"
+            onClick={() => onCloseRef.current()}
+            className="p-1.5 text-text-muted hover:text-text hover:bg-border-subtle rounded-md transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             aria-label="Đóng hộp thoại"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0 custom-scrollbar">{children}</div>
+        <div className="p-5 sm:p-6 overflow-y-auto flex-1 min-h-0 custom-scrollbar">{children}</div>
       </div>
     </div>
   );

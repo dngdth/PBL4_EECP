@@ -205,7 +205,13 @@ def test_reconnect_purges_stale_queued_events_and_retries_in_flight_once(tmp_pat
         async def noop(*_args):
             return
 
-        uplink = BackendUplink(settings, noop, noop, lambda: asyncio.sleep(0, result=0))
+        uplink = BackendUplink(
+            settings,
+            noop,
+            noop,
+            lambda: asyncio.sleep(0, result=0),
+            has_durable_event_buffer=True,
+        )
         # Queue a control message + duplicate EVENT envelopes on old connection
         hello = GatewayEnvelope(
             protocol_version=2,
@@ -325,3 +331,189 @@ def test_sqlite_database_enables_wal_and_allows_concurrent_reads(tmp_path: Path)
         writer.commit()
         rows_after = reader.execute("SELECT id FROM gateways").fetchall()
         assert [r["id"] for r in rows_after] == ["GW-WAL"]
+
+
+def test_uplink_without_durable_buffer_retains_queued_events_across_reconnect() -> None:
+    async def scenario() -> None:
+        settings = GatewaySettings(
+            gateway_id="GW-1",
+            room_id="LAB-1",
+            version="2.0.0",
+            listen_host="127.0.0.1",
+            listen_port=8443,
+            tls_certfile=None,
+            tls_keyfile=None,
+            backend_ws_url="ws://127.0.0.1:8000/api/v2/gateways/ws",
+            gateway_bootstrap_token="tok",
+            agent_bootstrap_token="atok",
+            allow_plaintext_ws=True,
+            reconnect_initial_seconds=0.1,
+            reconnect_max_seconds=0.5,
+            presence_timeout_seconds=15,
+            health_interval_seconds=5,
+        )
+
+        async def noop(*_args):
+            return
+
+        uplink = BackendUplink(
+            settings,
+            noop,
+            noop,
+            lambda: asyncio.sleep(0, result=0),
+            has_durable_event_buffer=False,
+        )
+        await uplink.send(_event("E-MEMORY-ONLY"))
+        uplink._pending_send = _event("E-PENDING-MEMORY")
+        uplink._purge_stale_events()
+
+        assert uplink.outbound_queue_depth == 2
+        assert "E-MEMORY-ONLY" in uplink._queued_event_ids
+        assert uplink._pending_send is not None
+
+    asyncio.run(scenario())
+
+
+def test_flusher_skips_send_when_completed_or_terminal_and_retry_never_resurrects(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        buf = EventBuffer(tmp_path / "claim-race.db", max_rows=20, degraded_threshold=15)
+        now = datetime.now(UTC)
+        buf.put(_event("E-DONE"), now=now)
+        buf.put(_event("E-TERM"), now=now)
+
+        orig_due = buf.due
+
+        def racing_due(at: datetime, limit: int):
+            rows = orig_due(at, limit)
+            # Simulate handle_receipt completing E-DONE and rejecting E-TERM after due()
+            assert buf.complete("E-DONE", at) is True
+            assert buf.mark_terminal("E-TERM", "rejected") is True
+            return rows
+
+        buf.due = racing_due  # type: ignore[method-assign]
+        uplink = _TrackingUplink()
+        flusher = EventFlusher(
+            buf,
+            uplink,
+            initial_delay_seconds=0.5,
+            max_delay_seconds=2.0,
+            jitter_ratio=0.0,
+            batch_size=10,
+            poll_interval_seconds=0.05,
+            receipt_timeout_seconds=1.0,
+            clock=lambda: now,
+        )
+        await flusher.flush_once()
+
+        assert uplink.sent == []
+        # schedule_retry must NEVER resurrect FAILED_TERMINAL back to PENDING
+        assert buf.schedule_retry("E-TERM", now + timedelta(seconds=1), "late error") is False
+        assert buf.health(now).terminal_failed_count == 1
+        assert orig_due(now + timedelta(seconds=60), 10) == ()
+
+    asyncio.run(scenario())
+
+
+def test_send_health_runs_health_fields_off_event_loop_and_outside_send_lock() -> None:
+    async def scenario() -> None:
+        import threading
+
+        settings = GatewaySettings(
+            gateway_id="GW-1",
+            room_id="LAB-1",
+            version="2.0.0",
+            listen_host="127.0.0.1",
+            listen_port=8443,
+            tls_certfile=None,
+            tls_keyfile=None,
+            backend_ws_url="ws://127.0.0.1:8000/api/v2/gateways/ws",
+            gateway_bootstrap_token="tok",
+            agent_bootstrap_token="atok",
+            allow_plaintext_ws=True,
+            reconnect_initial_seconds=0.1,
+            reconnect_max_seconds=0.5,
+            presence_timeout_seconds=15,
+            health_interval_seconds=10,
+        )
+        main_thread_id = threading.get_ident()
+        health_thread_ids: list[int] = []
+        lock_locked_during_health: list[bool] = []
+        sent_payloads: list[str] = []
+        send_lock = asyncio.Lock()
+
+        def health_fields() -> dict:
+            health_thread_ids.append(threading.get_ident())
+            lock_locked_during_health.append(send_lock.locked())
+            return {"pending_event_count": 3, "buffer_status": PresenceHealth.ONLINE}
+
+        class FakeWs:
+            async def send(self, msg: str) -> None:
+                sent_payloads.append(msg)
+
+        async def noop(*_args):
+            return
+
+        uplink = BackendUplink(
+            settings,
+            noop,
+            noop,
+            lambda: asyncio.sleep(0, result=2),
+            health_fields=health_fields,
+        )
+        task = asyncio.create_task(uplink._send_health(FakeWs(), send_lock))
+        while not sent_payloads:
+            await asyncio.sleep(0.01)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+        assert health_thread_ids and health_thread_ids[0] != main_thread_id
+        assert lock_locked_during_health == [False]
+        assert '"pending_event_count":3' in sent_payloads[0]
+
+    asyncio.run(scenario())
+
+
+def test_old_disconnect_does_not_overwrite_new_reconnect_online_state(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        from app.infrastructure.gateway_connections import GatewayConnectionRegistry
+
+        container = build_container(Settings(tmp_path / "gw-lifecycle.db"))
+        registry = GatewayConnectionRegistry()
+
+        class FakeSocket:
+            async def send_text(self, _data: str) -> None:
+                return
+
+            async def close(self, code: int = 1000, reason: str | None = None) -> None:
+                return
+
+        ws_old = FakeSocket()
+        ws_new = FakeSocket()
+        await registry.connect("GW-1", ws_old)
+        await asyncio.to_thread(
+            container.register_gateway, RegisterGatewayInput("GW-1", "LAB-1", "2.0.0")
+        )
+
+        # ws_old exits and removes itself from registry...
+        removed = await registry.disconnect("GW-1", ws_old)
+        assert removed is True
+
+        # ...meanwhile ws_new reconnects and writes ONLINE BEFORE ws_old runs its finally DB call.
+        await registry.connect("GW-1", ws_new)
+        async with registry.lifecycle_lock("GW-1"):
+            if await registry.is_current("GW-1", ws_new):
+                await asyncio.to_thread(
+                    container.register_gateway, RegisterGatewayInput("GW-1", "LAB-1", "2.0.0")
+                )
+
+        # Now ws_old attempts its delayed disconnect cleanup under lifecycle_lock
+        async with registry.lifecycle_lock("GW-1"):
+            if not await registry.is_connected("GW-1"):
+                await asyncio.to_thread(container.update_gateway_health, "GW-1", online=False)
+
+        [gw] = container.list_gateways()
+        assert gw.status.value == "ONLINE"
+
+    asyncio.run(scenario())

@@ -143,9 +143,9 @@ class EventBuffer:
             ).fetchall()
         return tuple(self._from_row(row) for row in rows)
 
-    def mark_in_flight(self, event_id: str, next_attempt_at: datetime) -> None:
+    def mark_in_flight(self, event_id: str, next_attempt_at: datetime) -> bool:
         with self._lock, closing(self._connect()) as connection:
-            connection.execute(
+            cursor = connection.execute(
                 """
                 UPDATE gateway_events
                    SET state = 'IN_FLIGHT', attempt_count = attempt_count + 1,
@@ -154,20 +154,26 @@ class EventBuffer:
                 """,
                 (next_attempt_at.isoformat(), event_id),
             )
-            connection.commit()
+            claimed = cursor.rowcount == 1
+            if claimed:
+                connection.commit()
+            return claimed
 
-    def schedule_retry(self, event_id: str, next_attempt_at: datetime, error: str) -> None:
+    def schedule_retry(self, event_id: str, next_attempt_at: datetime, error: str) -> bool:
         with self._lock, closing(self._connect()) as connection:
-            connection.execute(
+            cursor = connection.execute(
                 """
                 UPDATE gateway_events
                    SET state = 'PENDING', next_attempt_at = ?, last_error = ?
-                 WHERE event_id = ?
+                 WHERE event_id = ? AND state IN ('PENDING', 'IN_FLIGHT')
                 """,
                 (next_attempt_at.isoformat(), error[:500], event_id),
             )
-            self._set_meta(connection, "last_flush_error", error[:500])
-            connection.commit()
+            updated = cursor.rowcount == 1
+            if updated:
+                self._set_meta(connection, "last_flush_error", error[:500])
+                connection.commit()
+            return updated
 
     def complete(self, event_id: str, at: datetime) -> bool:
         with self._lock, closing(self._connect()) as connection:

@@ -66,13 +66,6 @@ def create_app(
             "buffer_status": health.buffer_status,
         }
 
-    actual_uplink = uplink or BackendUplink(
-        settings,
-        lambda envelope: router_holder["router"].route_backend(envelope),
-        on_connected,
-        connected_count,
-        health_fields=health_fields,
-    )
     actual_buffer = event_buffer
     if actual_buffer is None and settings.event_buffer_path:
         actual_buffer = EventBuffer(
@@ -82,6 +75,14 @@ def create_app(
         )
     if actual_buffer is not None:
         buffer_holder["buffer"] = actual_buffer
+    actual_uplink = uplink or BackendUplink(
+        settings,
+        lambda envelope: router_holder["router"].route_backend(envelope),
+        on_connected,
+        connected_count,
+        health_fields=health_fields,
+        has_durable_event_buffer=actual_buffer is not None,
+    )
     event_flusher = None
     if actual_buffer is not None:
         event_flusher = EventFlusher(

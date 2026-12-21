@@ -148,6 +148,7 @@ async def gateway_uplink(websocket: WebSocket, gateway_id: str) -> None:
     await websocket.accept()
     registry = websocket.app.state.gateway_connections
     connected = False
+    registered = False
     try:
         first = GatewayEnvelope.model_validate_json(await websocket.receive_text())
         if first.message_type != GatewayMessageType.GATEWAY_HELLO:
@@ -167,12 +168,15 @@ async def gateway_uplink(websocket: WebSocket, gateway_id: str) -> None:
             )
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
-        await asyncio.to_thread(
-            container.register_gateway,
-            RegisterGatewayInput(gateway_id, hello.room_id, hello.gateway_version),
-        )
         await registry.connect(gateway_id, websocket)
         connected = True
+        async with registry.lifecycle_lock(gateway_id):
+            if await registry.is_current(gateway_id, websocket):
+                await asyncio.to_thread(
+                    container.register_gateway,
+                    RegisterGatewayInput(gateway_id, hello.room_id, hello.gateway_version),
+                )
+                registered = True
 
         last_command_poll = 0.0
         while True:
@@ -208,10 +212,14 @@ async def gateway_uplink(websocket: WebSocket, gateway_id: str) -> None:
     finally:
         if connected:
             removed = await registry.disconnect(gateway_id, websocket)
-            if removed:
-                await asyncio.to_thread(
-                    container.update_gateway_health, gateway_id, online=False
-                )
+            if removed and registered:
+                async with registry.lifecycle_lock(gateway_id):
+                    # Re-check under lifecycle_lock so a delayed old disconnect cannot
+                    # overwrite a newer reconnect's ONLINE state in the database.
+                    if not await registry.is_connected(gateway_id):
+                        await asyncio.to_thread(
+                            container.update_gateway_health, gateway_id, online=False
+                        )
 
 
 async def _handle_gateway_message(

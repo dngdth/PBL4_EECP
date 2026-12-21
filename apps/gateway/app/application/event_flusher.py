@@ -127,7 +127,13 @@ class EventFlusher:
                 delay = max(delay, self._receipt_timeout)
             delay *= 1 + self._jitter_ratio * self._jitter()
             retry_at = now + timedelta(seconds=delay)
-            await asyncio.to_thread(self._buffer.mark_in_flight, record.event_id, retry_at)
+            claimed = await asyncio.to_thread(
+                self._buffer.mark_in_flight, record.event_id, retry_at
+            )
+            if claimed is False:
+                # Completed or terminally rejected between due() and claim; do not send.
+                self._in_flight_at_gen.pop(record.event_id, None)
+                continue
             self._in_flight_at_gen[record.event_id] = current_gen
             try:
                 await self._uplink.send(record.envelope)
@@ -135,10 +141,11 @@ class EventFlusher:
                     self.events_retried += 1
             except (OSError, asyncio.QueueFull) as exc:
                 self._in_flight_at_gen.pop(record.event_id, None)
-                await asyncio.to_thread(
+                retried = await asyncio.to_thread(
                     self._buffer.schedule_retry, record.event_id, retry_at, str(exc)
                 )
-                self.events_retried += 1
+                if retried is not False:
+                    self.events_retried += 1
 
     async def _run(self) -> None:
         while not self._stop.is_set():

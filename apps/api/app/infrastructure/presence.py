@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -20,19 +21,22 @@ class MemoryPresenceStore:
     _values: dict[str, tuple[datetime, dict[str, Any]]] = field(
         init=False, default_factory=dict
     )
+    _lock: threading.Lock = field(init=False, default_factory=threading.Lock)
 
     def _set(self, key: str, values: dict[str, Any]) -> None:
-        self._values[key] = (datetime.now(UTC), dict(values))
+        with self._lock:
+            self._values[key] = (datetime.now(UTC), dict(values))
 
     def _get(self, key: str) -> dict[str, Any] | None:
-        item = self._values.get(key)
-        if item is None:
-            return None
-        created, values = item
-        if (datetime.now(UTC) - created).total_seconds() >= self.ttl_seconds:
-            self._values.pop(key, None)
-            return None
-        return dict(values)
+        with self._lock:
+            item = self._values.get(key)
+            if item is None:
+                return None
+            created, values = item
+            if (datetime.now(UTC) - created).total_seconds() >= self.ttl_seconds:
+                self._values.pop(key, None)
+                return None
+            return dict(values)
 
     def set_agent(self, agent_id: str, values: dict[str, Any]) -> None:
         self._set(f"presence:agent:{agent_id}", values)

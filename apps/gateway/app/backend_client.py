@@ -60,6 +60,8 @@ class BackendUplink:
         self._outbound: asyncio.Queue[GatewayEnvelope] = asyncio.Queue(
             maxsize=settings.backend_queue_max_messages
         )
+        self._queued_event_ids: set[str] = set()
+        self.connection_generation = 0
         self._queue_saturation_count = 0
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -78,12 +80,40 @@ class BackendUplink:
             self._task = None
         self.status = PresenceHealth.OFFLINE
 
+    @staticmethod
+    def _event_id(envelope: GatewayEnvelope) -> str | None:
+        if envelope.message_type != GatewayMessageType.EVENT:
+            return None
+        value = envelope.payload.get("event_id")
+        return value if isinstance(value, str) and value else None
+
+    def _purge_stale_events(self) -> None:
+        """Drop unsent durable EVENT copies from a dead socket; EventFlusher replays them."""
+        if self._pending_send is not None and self._event_id(self._pending_send) is not None:
+            self._pending_send = None
+        retained: list[GatewayEnvelope] = []
+        while True:
+            try:
+                item = self._outbound.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if self._event_id(item) is None:
+                retained.append(item)
+        for item in retained:
+            self._outbound.put_nowait(item)
+        self._queued_event_ids.clear()
+
     async def send(self, envelope: GatewayEnvelope) -> None:
+        event_id = self._event_id(envelope)
+        if event_id is not None and event_id in self._queued_event_ids:
+            return
         try:
             self._outbound.put_nowait(envelope)
         except asyncio.QueueFull as exc:
             self._queue_saturation_count += 1
             raise OSError("Gateway uplink queue is full; message was not retained") from exc
+        if event_id is not None:
+            self._queued_event_ids.add(event_id)
 
     @property
     def outbound_queue_depth(self) -> int:
@@ -107,11 +137,14 @@ class BackendUplink:
                     "additional_headers": headers,
                     "ping_interval": 10.0,
                     "ping_timeout": 10.0,
+                    "close_timeout": 2.0,
                 }
                 if self._ssl_context is not None:
                     options["ssl"] = self._ssl_context
                 async with self._connector(url, **options) as websocket:
                     await websocket.send(self._hello().to_json())
+                    self._purge_stale_events()
+                    self.connection_generation += 1
                     self.status = PresenceHealth.ONLINE
                     delay = self._settings.reconnect_initial_seconds
                     await self._on_connected()
@@ -120,6 +153,7 @@ class BackendUplink:
                 raise
             except Exception:
                 self.status = PresenceHealth.OFFLINE
+                self._purge_stale_events()
                 wait = min(
                     self._settings.reconnect_max_seconds,
                     delay * (1 + 0.25 * self._jitter()),
@@ -162,6 +196,9 @@ class BackendUplink:
                 self._pending_send = await self._outbound.get()
             async with lock:
                 await websocket.send(self._pending_send.to_json())
+            event_id = self._event_id(self._pending_send)
+            if event_id is not None:
+                self._queued_event_ids.discard(event_id)
             self._pending_send = None
             # A busy socket adapter may finish send synchronously; let timers run.
             await asyncio.sleep(0)

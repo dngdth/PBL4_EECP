@@ -92,6 +92,7 @@ def create_app(
             jitter_ratio=settings.event_retry_jitter_ratio,
             batch_size=settings.event_flush_batch_size,
             poll_interval_seconds=settings.event_flush_interval_seconds,
+            receipt_timeout_seconds=settings.event_receipt_timeout_seconds,
         )
         flusher_holder["flusher"] = event_flusher
     gateway_router = GatewayRouter(
@@ -148,7 +149,11 @@ def create_app(
     @app.get("/health")
     async def health() -> dict:
         connected = await connections.list_connected()
-        buffer_health = actual_buffer.health() if actual_buffer is not None else None
+        buffer_health = (
+            await asyncio.to_thread(actual_buffer.health)
+            if actual_buffer is not None
+            else None
+        )
         queue_saturation_count = getattr(actual_uplink, "queue_saturation_count", 0)
         status_value = (
             PresenceHealth.DEGRADED

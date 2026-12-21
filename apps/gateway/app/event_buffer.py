@@ -169,25 +169,53 @@ class EventBuffer:
             self._set_meta(connection, "last_flush_error", error[:500])
             connection.commit()
 
-    def complete(self, event_id: str, at: datetime) -> None:
+    def complete(self, event_id: str, at: datetime) -> bool:
         with self._lock, closing(self._connect()) as connection:
-            connection.execute("DELETE FROM gateway_events WHERE event_id = ?", (event_id,))
-            self._set_meta(connection, "last_flush_success_at", at.isoformat())
-            self._set_meta(connection, "last_flush_error", None)
-            connection.commit()
+            cursor = connection.execute(
+                "DELETE FROM gateway_events WHERE event_id = ?", (event_id,)
+            )
+            deleted = cursor.rowcount > 0
+            if deleted:
+                self._set_meta(connection, "last_flush_success_at", at.isoformat())
+                self._set_meta(connection, "last_flush_error", None)
+                connection.commit()
+            return deleted
 
-    def mark_terminal(self, event_id: str, error: str) -> None:
+    def mark_terminal(self, event_id: str, error: str) -> bool:
         with self._lock, closing(self._connect()) as connection:
-            connection.execute(
+            cursor = connection.execute(
                 """
                 UPDATE gateway_events
                    SET state = 'FAILED_TERMINAL', last_error = ?
-                 WHERE event_id = ?
+                 WHERE event_id = ? AND state IN ('PENDING', 'IN_FLIGHT')
                 """,
                 (error[:500], event_id),
             )
-            self._set_meta(connection, "last_flush_error", error[:500])
-            connection.commit()
+            updated = cursor.rowcount > 0
+            if updated:
+                self._set_meta(connection, "last_flush_error", error[:500])
+                connection.commit()
+            return updated
+
+    def reset_in_flight(self, now: datetime) -> int:
+        now_iso = now.isoformat()
+        with self._lock, closing(self._connect()) as connection:
+            cursor = connection.execute(
+                """
+                UPDATE gateway_events
+                   SET state = 'PENDING',
+                       next_attempt_at = CASE
+                           WHEN next_attempt_at > ? THEN ?
+                           ELSE next_attempt_at
+                       END
+                 WHERE state = 'IN_FLIGHT'
+                """,
+                (now_iso, now_iso),
+            )
+            reset_count = cursor.rowcount
+            if reset_count > 0:
+                connection.commit()
+            return reset_count
 
     def cleanup_terminal(self, older_than_seconds: int = 7 * 86400) -> int:
         cutoff = (datetime.now(UTC) - timedelta(seconds=older_than_seconds)).isoformat()

@@ -342,8 +342,18 @@ def test_production_like_disables_http_ack_while_gateway_ack_succeeds(
             )
         )
 
+        admin_token = app.state.token_service.issue(
+            Principal("admin-user", Role.ADMIN, frozenset())
+        )
+        admin_headers = {"Authorization": f"Bearer {admin_token}"}
         deadline = time.monotonic() + 2
-        while client.get("/api/v2/gateways/agents/AGT-PROD").json() is None:
+        while True:
+            binding_resp = client.get(
+                "/api/v2/gateways/agents/AGT-PROD", headers=admin_headers
+            )
+            assert binding_resp.status_code == 200
+            if binding_resp.json() is not None:
+                break
             assert time.monotonic() < deadline
             time.sleep(0.01)
 
@@ -355,12 +365,9 @@ def test_production_like_disables_http_ack_while_gateway_ack_succeeds(
         assert command.target_id == "AGT-PROD"
 
         # 1. Direct HTTP ACK is disabled in production-like for any role
-        admin_token = app.state.token_service.issue(
-            Principal("admin-user", Role.ADMIN, frozenset())
-        )
         http_ack = client.post(
             f"/api/v1/commands/{command.command_id}/acknowledge",
-            headers={"Authorization": f"Bearer {admin_token}"},
+            headers=admin_headers,
             json={
                 "success": True,
                 "policy_hash": command.policy_hash,

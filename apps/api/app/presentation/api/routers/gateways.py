@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import secrets
+import time
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect, status
@@ -132,7 +133,8 @@ async def gateway_uplink(websocket: WebSocket, gateway_id: str) -> None:
     )
     valid = reason is None
     if not valid:
-        container.security_audit.record(
+        await asyncio.to_thread(
+            container.security_audit.record,
             action="AUTHENTICATION_DENIED",
             actor=gateway_id,
             actor_type="GATEWAY",
@@ -146,6 +148,7 @@ async def gateway_uplink(websocket: WebSocket, gateway_id: str) -> None:
     await websocket.accept()
     registry = websocket.app.state.gateway_connections
     connected = False
+    registered = False
     try:
         first = GatewayEnvelope.model_validate_json(await websocket.receive_text())
         if first.message_type != GatewayMessageType.GATEWAY_HELLO:
@@ -153,7 +156,8 @@ async def gateway_uplink(websocket: WebSocket, gateway_id: str) -> None:
             return
         hello = GatewayHello.model_validate(first.payload)
         if hello.gateway_id != gateway_id or first.source_id != gateway_id:
-            container.security_audit.record(
+            await asyncio.to_thread(
+                container.security_audit.record,
                 action="AUTHENTICATION_DENIED",
                 actor=gateway_id,
                 actor_type="GATEWAY",
@@ -164,13 +168,19 @@ async def gateway_uplink(websocket: WebSocket, gateway_id: str) -> None:
             )
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
-        container.register_gateway(
-            RegisterGatewayInput(gateway_id, hello.room_id, hello.gateway_version)
-        )
         await registry.connect(gateway_id, websocket)
         connected = True
+        async with registry.lifecycle_lock(gateway_id):
+            if await registry.is_current(gateway_id, websocket):
+                await asyncio.to_thread(
+                    container.register_gateway,
+                    RegisterGatewayInput(gateway_id, hello.room_id, hello.gateway_version),
+                )
+                registered = True
 
+        last_command_poll = 0.0
         while True:
+            should_poll = False
             try:
                 raw = await asyncio.wait_for(websocket.receive_text(), timeout=0.2)
                 envelope = GatewayEnvelope.model_validate_json(raw)
@@ -184,13 +194,17 @@ async def gateway_uplink(websocket: WebSocket, gateway_id: str) -> None:
                 )
                 if response is not None:
                     await websocket.send_text(response.to_json())
+                should_poll = time.monotonic() - last_command_poll >= 0.2
             except TimeoutError:
-                pass
+                should_poll = True
             except (DomainError, ValidationError, ValueError):
                 await websocket.send_text(
                     _error_envelope(gateway_id, "invalid Protocol v2 message").to_json()
                 )
-            await _route_pending_commands(gateway_id, container, registry)
+                should_poll = time.monotonic() - last_command_poll >= 0.2
+            if should_poll:
+                await _route_pending_commands(gateway_id, container, registry)
+                last_command_poll = time.monotonic()
     except (ValidationError, ValueError):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
     except WebSocketDisconnect:
@@ -198,8 +212,14 @@ async def gateway_uplink(websocket: WebSocket, gateway_id: str) -> None:
     finally:
         if connected:
             removed = await registry.disconnect(gateway_id, websocket)
-            if removed:
-                container.update_gateway_health(gateway_id, online=False)
+            if removed and registered:
+                async with registry.lifecycle_lock(gateway_id):
+                    # Re-check under lifecycle_lock so a delayed old disconnect cannot
+                    # overwrite a newer reconnect's ONLINE state in the database.
+                    if not await registry.is_connected(gateway_id):
+                        await asyncio.to_thread(
+                            container.update_gateway_health, gateway_id, online=False
+                        )
 
 
 async def _handle_gateway_message(
@@ -214,15 +234,19 @@ async def _handle_gateway_message(
         from contracts.v2.screen import ScreenResponse
 
         response = ScreenResponse.model_validate(envelope.payload)
-        binding = container.resolve_gateway_for_agent(response.agent_id)
-        if (screen_store is None or binding is None or binding.gateway_id != gateway_id
-                or envelope.source_id != response.agent_id
-                or envelope.correlation_id != response.request_id):
-            raise ValueError("screenshot response Gateway/Agent identity mismatch")
-        with container.database.unit_of_work() as uow:
-            session = uow.sessions.get(response.session_id)
-            if response.agent_id not in session.workstations:
-                raise ValueError("screenshot response is outside Agent session")
+
+        def _validate_screen_response() -> None:
+            binding = container.resolve_gateway_for_agent(response.agent_id)
+            if (screen_store is None or binding is None or binding.gateway_id != gateway_id
+                    or envelope.source_id != response.agent_id
+                    or envelope.correlation_id != response.request_id):
+                raise ValueError("screenshot response Gateway/Agent identity mismatch")
+            with container.database.unit_of_work() as uow:
+                session = uow.sessions.get(response.session_id)
+                if response.agent_id not in session.workstations:
+                    raise ValueError("screenshot response is outside Agent session")
+
+        await asyncio.to_thread(_validate_screen_response)
         await asyncio.to_thread(screen_store.save_response, response)
         if realtime_hub is not None:
             await realtime_hub.publish_change(
@@ -237,21 +261,26 @@ async def _handle_gateway_message(
         health = GatewayHealth.model_validate(envelope.payload)
         if health.gateway_id != gateway_id or envelope.source_id != gateway_id:
             raise ValueError("gateway identity mismatch")
-        container.update_gateway_health(
-            gateway_id,
-            connected_agent_count=health.connected_agent_count,
-            backend_uplink_status=GatewayStatus(health.backend_uplink_status.value),
-            status=GatewayStatus(health.status.value),
-        )
-        if presence_store is not None:
-            presence_store.set_gateway(gateway_id, health.model_dump(mode="json"))
+
+        def _persist_gateway_health() -> None:
+            container.update_gateway_health(
+                gateway_id,
+                connected_agent_count=health.connected_agent_count,
+                backend_uplink_status=GatewayStatus(health.backend_uplink_status.value),
+                status=GatewayStatus(health.status.value),
+            )
+            if presence_store is not None:
+                presence_store.set_gateway(gateway_id, health.model_dump(mode="json"))
+
+        await asyncio.to_thread(_persist_gateway_health)
         return
 
     if envelope.message_type == GatewayMessageType.SECURITY_AUDIT:
         if envelope.source_id != gateway_id:
             raise ValueError("security audit source is not the authenticated Gateway")
         payload = envelope.payload
-        container.security_audit.record(
+        await asyncio.to_thread(
+            container.security_audit.record,
             action="AUTHENTICATION_DENIED",
             actor=str(payload.get("actor_id", "unknown-agent")),
             actor_type="AGENT",
@@ -266,20 +295,24 @@ async def _handle_gateway_message(
         hello = AgentHello.model_validate(envelope.payload)
         if envelope.source_id != hello.agent_id:
             raise ValueError("agent identity mismatch")
-        container.register_agent(
-            RegisterAgentInput(
-                hello.agent_id,
-                hello.hostname,
-                hello.ip_address,
-                hello.agent_version,
+
+        def _register_agent_hello() -> AgentSessionState:
+            container.register_agent(
+                RegisterAgentInput(
+                    hello.agent_id,
+                    hello.hostname,
+                    hello.ip_address,
+                    hello.agent_version,
+                )
             )
-        )
-        container.bind_agent_to_gateway(
-            BindAgentToGatewayInput(hello.agent_id, gateway_id)
-        )
+            container.bind_agent_to_gateway(
+                BindAgentToGatewayInput(hello.agent_id, gateway_id)
+            )
+            return _agent_session_state(container, hello.agent_id)
+
+        state = await asyncio.to_thread(_register_agent_hello)
         if realtime_hub is not None:
             await realtime_hub.publish_change(method="POST", path="/api/v1/agents")
-        state = _agent_session_state(container, hello.agent_id)
         if state.status == AgentSessionStateStatus.ACTIVE:
             return GatewayEnvelope(
                 protocol_version=2,
@@ -296,20 +329,21 @@ async def _handle_gateway_message(
         if envelope.source_id != gateway_id or envelope.target_id != "backend":
             raise ValueError("delivery failure source is not the authenticated Gateway")
         failure = DeliveryFailure.model_validate(envelope.payload)
-        container.record_gateway_delivery_failure(
+        await asyncio.to_thread(
+            container.record_gateway_delivery_failure,
             GatewayDeliveryFailureInput(
                 gateway_id=gateway_id,
                 agent_id=failure.agent_id,
                 command_id=failure.command_id,
                 correlation_id=envelope.correlation_id,
                 reason=failure.reason,
-            )
+            ),
         )
         if realtime_hub is not None:
             await realtime_hub.publish_change(method="POST", path="/api/v1/commands")
         return
 
-    binding = container.resolve_gateway_for_agent(envelope.source_id)
+    binding = await asyncio.to_thread(container.resolve_gateway_for_agent, envelope.source_id)
     if binding is None or binding.gateway_id != gateway_id:
         raise ValueError("agent is not bound to this gateway")
 
@@ -317,18 +351,24 @@ async def _handle_gateway_message(
         presence = Presence.model_validate(envelope.payload)
         if presence.agent_id != envelope.source_id:
             raise ValueError("presence identity mismatch")
-        if presence.health == PresenceHealth.ONLINE:
-            container.heartbeat_agent(presence.agent_id)
-        if presence_store is not None:
-            presence_store.set_agent(
-                presence.agent_id, presence.model_dump(mode="json", exclude_none=True)
-            )
+
+        def _persist_presence() -> AgentSessionState | None:
+            if presence.health == PresenceHealth.ONLINE:
+                container.heartbeat_agent(presence.agent_id)
+            if presence_store is not None:
+                presence_store.set_agent(
+                    presence.agent_id, presence.model_dump(mode="json", exclude_none=True)
+                )
+            if presence.screen_capture_supported:
+                return _agent_session_state(container, presence.agent_id)
+            return None
+
+        session_state = await asyncio.to_thread(_persist_presence)
         if realtime_hub is not None:
             await realtime_hub.publish_change(method="PATCH", path="/api/v1/agents")
-        if presence.screen_capture_supported:
+        if presence.screen_capture_supported and session_state is not None:
             from contracts.v2.screen import ScreenSessionState
 
-            session_state = _agent_session_state(container, presence.agent_id)
             screen_state = ScreenSessionState(
                 protocol_version=2, agent_id=presence.agent_id,
                 session_id=session_state.session_id, observed_at=datetime.now(UTC),
@@ -346,14 +386,15 @@ async def _handle_gateway_message(
         ack = Ack.model_validate(envelope.payload)
         if envelope.correlation_id != ack.correlation_id:
             raise ValueError("ACK correlation does not match envelope")
-        container.acknowledge_command(
+        await asyncio.to_thread(
+            container.acknowledge_command,
             AcknowledgeCommandInput(
                 command_id=ack.command_id,
                 success=ack.status == AckStatus.SUCCEEDED,
                 policy_hash=ack.applied_hash,
                 error=ack.error_message,
                 actor=envelope.source_id,
-            )
+            ),
         )
         if realtime_hub is not None:
             await realtime_hub.publish_change(method="POST", path="/api/v1/commands")
@@ -367,26 +408,25 @@ async def _handle_gateway_message(
         if event.sequence is not None:
             details["sequence"] = event.sequence
         try:
-            _stored, _incident_id, duplicate = (
-                container.pipeline_service.ingest_protocol_event(
-                    TelemetryInput(
-                        session_id=event.session_id,
-                        workstation_id=event.agent_id,
-                        event_type=event.event_type.value,
-                        severity=Severity(str(details.get("severity", "WARNING"))),
-                        category=str(details.get("category", event.event_type.value)),
-                        action=str(details.get("action", "OBSERVED")),
-                        destination=(
-                            str(details["destination"])
-                            if details.get("destination") is not None
-                            else None
-                        ),
-                        correlation_id=event.correlation_id,
-                        payload=details,
-                        event_id=event.event_id,
-                        occurred_at=event.occurred_at,
-                    )
-                )
+            _stored, _incident_id, duplicate = await asyncio.to_thread(
+                container.pipeline_service.ingest_protocol_event,
+                TelemetryInput(
+                    session_id=event.session_id,
+                    workstation_id=event.agent_id,
+                    event_type=event.event_type.value,
+                    severity=Severity(str(details.get("severity", "WARNING"))),
+                    category=str(details.get("category", event.event_type.value)),
+                    action=str(details.get("action", "OBSERVED")),
+                    destination=(
+                        str(details["destination"])
+                        if details.get("destination") is not None
+                        else None
+                    ),
+                    correlation_id=event.correlation_id,
+                    payload=details,
+                    event_id=event.event_id,
+                    occurred_at=event.occurred_at,
+                ),
             )
             if not duplicate and realtime_hub is not None:
                 await realtime_hub.publish_change(
@@ -486,20 +526,44 @@ def _agent_session_state(container, agent_id: str) -> AgentSessionState:
     )
 
 
+def _collect_pending_command_envelopes(gateway_id: str, container) -> list[str]:
+    from app.application.use_cases.policies.management import _record_timeout
+
+    envelopes: list[str] = []
+    at = datetime.now(UTC)
+    dirty = False
+    with container.database.unit_of_work() as uow:
+        bindings = uow.agent_gateway_bindings.list_for_gateway(gateway_id.strip())
+        for binding in bindings:
+            for domain_command in uow.commands.available_for_target(binding.agent_id, at):
+                if domain_command.should_timeout(at):
+                    domain_command.time_out()
+                    _record_timeout(uow, domain_command)
+                    dirty = True
+                else:
+                    domain_command.deliver(at)
+                    uow.commands.save(domain_command)
+                    dirty = True
+                    command = _to_contract_command(domain_command)
+                    envelope = GatewayEnvelope(
+                        protocol_version=2,
+                        message_type=GatewayMessageType.COMMAND,
+                        message_id=f"msg_{command.command_id}",
+                        correlation_id=command.correlation_id,
+                        source_id=gateway_id,
+                        target_id=command.target_id,
+                        payload=command.model_dump(mode="json", exclude_none=True),
+                    )
+                    envelopes.append(envelope.to_json())
+        if dirty:
+            uow.commit()
+    return envelopes
+
+
 async def _route_pending_commands(gateway_id: str, container, registry) -> None:
-    for binding in container.list_agents_for_gateway(gateway_id):
-        for domain_command in container.get_pending_commands(binding.agent_id):
-            command = _to_contract_command(domain_command)
-            envelope = GatewayEnvelope(
-                protocol_version=2,
-                message_type=GatewayMessageType.COMMAND,
-                message_id=f"msg_{command.command_id}",
-                correlation_id=command.correlation_id,
-                source_id=gateway_id,
-                target_id=command.target_id,
-                payload=command.model_dump(mode="json", exclude_none=True),
-            )
-            await registry.send(gateway_id, envelope.to_json())
+    envelopes = await asyncio.to_thread(_collect_pending_command_envelopes, gateway_id, container)
+    for raw in envelopes:
+        await registry.send(gateway_id, raw)
 
 
 def _to_contract_command(command: DomainCommand) -> Command:

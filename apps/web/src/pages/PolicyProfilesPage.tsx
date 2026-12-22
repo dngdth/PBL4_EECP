@@ -4,14 +4,11 @@ import {
   Plus, 
   Trash2, 
   RefreshCw, 
-  Lock, 
   Check, 
   FileCode, 
   ChevronDown, 
   ChevronUp, 
   AlertCircle, 
-  Layers, 
-  BookOpen,
   Pencil
 } from 'lucide-react';
 import { PolicyProfile } from '@/src/domain';
@@ -23,7 +20,6 @@ import {
 } from '@/src/features/security-policy';
 import { Button } from '@/src/shared/ui/button';
 import { Spinner } from '@/src/shared/ui/spinner';
-import { cn } from '@/src/shared/lib/cn';
 import { useAuth } from '@/src/features/auth';
 import { UI_LABELS } from '@/src/shared/config/labels';
 
@@ -227,36 +223,17 @@ export const PolicyProfilesPage: React.FC = () => {
                       {profile.description || 'Không có mô tả chi tiết.'}
                     </p>
 
-                    {/* Rule summary badges */}
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium pt-1">
-                      {allowedApps.length > 0 && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-success-soft text-success-dark border border-success/20">
-                          <Check className="w-3.5 h-3.5" />
-                          <span>{allowedApps.length} ứng dụng cho phép</span>
-                        </span>
-                      )}
-
-                      {deniedApps.length > 0 && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-error-soft text-error-dark border border-error/20">
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>{deniedApps.length} ứng dụng cấm</span>
-                        </span>
-                      )}
-
-                      {blockedNet.length > 0 && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-warning-soft text-warning-dark border border-warning/20">
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>Chặn AI/Mạng</span>
-                        </span>
-                      )}
-
-                      {isUsbDenied && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-error-soft text-error-dark border border-error/20">
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>Khóa USB</span>
-                        </span>
-                      )}
-                    </div>
+                    {/* Plain-text summary of configured rules (avoids badges resembling live enforcement status) */}
+                    <p className="text-xs text-text-muted leading-relaxed">
+                      {[
+                        allowedApps.length > 0 ? `Cho phép ${allowedApps.length} ứng dụng` : null,
+                        deniedApps.length > 0 ? `Cấm ${deniedApps.length} ứng dụng` : null,
+                        blockedNet.length > 0 ? `Chặn ${blockedNet.length} nhóm mạng` : null,
+                        isUsbDenied ? 'Khóa lưu trữ USB' : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'Chưa cấu hình quy tắc chi tiết.'}
+                    </p>
 
                     {/* Apps list display */}
                     {allowedApps.length > 0 && (

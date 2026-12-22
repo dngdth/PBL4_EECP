@@ -19,7 +19,7 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
   onSelectActivity,
   onInspectWorkstation,
 }) => {
-  const [isVisible, setIsVisible] = useState<boolean>(true);
+  const [isVisible, setIsVisible] = useState<boolean>(false);
   const [expandedList, setExpandedList] = useState<boolean>(false);
   const [internalSelectedActivity, setInternalSelectedActivity] = useState<ActivityItem | null>(null);
 
@@ -33,20 +33,11 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
     }
   };
 
-  const getSourceLabel = (source: string) => {
-    const s = source.toUpperCase();
-    if (s.includes('PROCTOR')) return 'GIÁM THỊ';
-    if (s.includes('GATEWAY')) return 'GATEWAY';
-    if (s.includes('AGENT') || s.includes('WORKSTATION') || s.includes('PC')) return 'AGENT';
-    if (s.includes('PREFLIGHT') || s.includes('SECURITY')) return 'TIỀN KIỂM';
-    return 'HỆ THỐNG';
-  };
-
   return (
     <div className="bg-surface border border-border rounded-sm shadow-2xs overflow-hidden flex flex-col">
       {/* Header: HOẠT ĐỘNG GẦN ĐÂY                    Ẩn/Hiện */}
       <div className="px-4 py-2.5 bg-surface-subtle border-b border-border-subtle flex items-center justify-between">
-        <h3 className="text-xs uppercase tracking-wider font-bold text-text-muted">
+        <h3 className="text-sm font-semibold text-text">
           {UI_LABELS.activity.title}
         </h3>
 
@@ -69,7 +60,6 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
               </div>
             ) : (
               displayList.map((item) => {
-                const sourceLabel = getSourceLabel(item.source);
                 const isWarning = item.level === 'WARNING';
                 const isError = item.level === 'ERROR';
 
@@ -78,11 +68,11 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
                     key={item.id}
                     onClick={() => handleItemClick(item)}
                     className={cn(
-                      'px-3.5 sm:px-4 py-2.5 hover:bg-surface-subtle transition-colors cursor-pointer flex items-center justify-between gap-2.5 text-xs font-sans group border-l-2',
+                      'px-3.5 sm:px-4 py-2 hover:bg-surface-subtle transition-colors cursor-pointer flex items-center justify-between gap-2.5 text-xs font-sans group border-l-2',
                       isError
-                        ? 'border-l-error bg-error-soft/30 hover:bg-error-soft/60'
+                        ? 'border-l-error'
                         : isWarning
-                        ? 'border-l-warning bg-warning-soft/30 hover:bg-warning-soft/60'
+                        ? 'border-l-warning'
                         : 'border-l-transparent'
                     )}
                   >
@@ -93,9 +83,9 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
                         className={cn(
                           'w-2 h-2 rounded-full shrink-0',
                           isError
-                            ? 'bg-error shadow-[0_0_4px_rgba(201,76,76,0.6)] animate-pulse'
+                            ? 'bg-error'
                             : isWarning
-                            ? 'bg-warning shadow-[0_0_4px_rgba(217,154,34,0.6)]'
+                            ? 'bg-warning'
                             : 'bg-success'
                         )}
                         title={isError ? 'Lỗi nghiêm trọng' : isWarning ? 'Cảnh báo an ninh' : 'Thông tin bình thường'}

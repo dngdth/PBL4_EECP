@@ -19,14 +19,14 @@ export const SESSION_STATUS_CONFIG: Record<SessionStatus, SessionStatusConfig> =
   DEPLOYING: {
     stepIndex: 1,
     label: SESSION_STATUS_LABELS.DEPLOYING,
-    badgeClass: 'bg-primary-soft text-primary border-primary/30 font-bold',
-    dotClass: 'bg-primary animate-pulse',
+    badgeClass: 'bg-primary-soft text-primary-dark border-primary/30 font-semibold',
+    dotClass: 'bg-primary',
   },
   PREFLIGHT: {
     stepIndex: 2,
     label: SESSION_STATUS_LABELS.PREFLIGHT,
-    badgeClass: 'bg-warning-soft text-warning-dark border-warning/30 font-bold',
-    dotClass: 'bg-warning animate-pulse',
+    badgeClass: 'bg-warning-soft text-warning-dark border-warning/30 font-semibold',
+    dotClass: 'bg-warning',
   },
   READY: {
     stepIndex: 3,
@@ -37,17 +37,17 @@ export const SESSION_STATUS_CONFIG: Record<SessionStatus, SessionStatusConfig> =
   DEGRADED: {
     stepIndex: 3,
     label: SESSION_STATUS_LABELS.DEGRADED,
-    badgeClass: 'bg-warning-soft text-warning-dark border-warning/40 font-bold',
+    badgeClass: 'bg-warning-soft text-warning-dark border-warning/40 font-semibold',
     dotClass: 'bg-warning',
   },
   RUNNING: {
     stepIndex: 4,
     label: SESSION_STATUS_LABELS.RUNNING,
-    badgeClass: 'bg-success-soft text-success-dark border-success/40 ring-1 ring-success/20 font-bold',
-    dotClass: 'bg-success animate-pulse',
+    badgeClass: 'bg-success-soft text-success-dark border-success/40 font-semibold',
+    dotClass: 'bg-success',
   },
   FINISHED: {
-    stepIndex: 5,
+    stepIndex: 6,
     label: SESSION_STATUS_LABELS.FINISHED,
     badgeClass: 'bg-surface-subtle text-text-muted border-border-subtle font-medium',
     dotClass: 'bg-text-subtle',
@@ -56,11 +56,11 @@ export const SESSION_STATUS_CONFIG: Record<SessionStatus, SessionStatusConfig> =
   RESTORING: {
     stepIndex: 5,
     label: SESSION_STATUS_LABELS.RESTORING,
-    badgeClass: 'bg-primary-soft text-primary border-primary/30 font-medium',
-    dotClass: 'bg-primary animate-pulse',
+    badgeClass: 'bg-primary-soft text-primary-dark border-primary/30 font-medium',
+    dotClass: 'bg-primary',
   },
   NORMAL: {
-    stepIndex: 5,
+    stepIndex: 6,
     label: SESSION_STATUS_LABELS.NORMAL,
     badgeClass: 'bg-surface-subtle text-text-muted border-border-subtle font-medium',
     dotClass: 'bg-text-subtle',
@@ -74,7 +74,8 @@ export const PIPELINE_LIFECYCLE_STEPS: Array<{ key: SessionStatus; label: string
   { key: 'PREFLIGHT', label: SESSION_STATUS_LABELS.PREFLIGHT, index: 2 },
   { key: 'READY', label: SESSION_STATUS_LABELS.READY, index: 3 },
   { key: 'RUNNING', label: SESSION_STATUS_LABELS.RUNNING, index: 4 },
-  { key: 'FINISHED', label: SESSION_STATUS_LABELS.FINISHED, index: 5 },
+  { key: 'RESTORING', label: 'Khôi phục cấu hình', index: 5 },
+  { key: 'NORMAL', label: SESSION_STATUS_LABELS.NORMAL, index: 6 },
 ];
 
 export const MANAGEMENT_LIFECYCLE_STEPS: Array<{ key: SessionStatus; label: string; index: number }> = [
@@ -111,4 +112,55 @@ export function getStepIndex(status: SessionStatus, hasGateway = false): number 
     default:
       return 0;
   }
+}
+
+export interface SessionHeaderActions {
+  isPipeline: boolean;
+  isCompleted: boolean;
+  canDeployPolicy: boolean;
+  canMarkReady: boolean;
+  canStartNormally: boolean;
+  canForceStart: boolean;
+  canIntervene: boolean;
+  canFinish: boolean;
+  canRetryRestore: boolean;
+}
+
+/**
+ * Authoritative FE action matrix matching Backend ExamSession domain rules:
+ * - Pipeline (has gateway_id):
+ *   - PATCH /status is forbidden (no markReady, no intervene, no retryRestore).
+ *   - POST /start allowed from READY (normal) or DEGRADED (force=true with reason).
+ *   - POST /finish allowed ONLY from RUNNING.
+ * - Management (gateway_id === null):
+ *   - PATCH /status transitions: CREATED -> READY -> RUNNING -> FINISHED.
+ *   - FINISHED allowed from CREATED, READY, or RUNNING.
+ */
+export function getSessionHeaderActions(params: {
+  status: SessionStatus;
+  gatewayId: string | null;
+  hasPolicy: boolean;
+}): SessionHeaderActions {
+  const { status, gatewayId, hasPolicy } = params;
+  const isPipeline = Boolean(gatewayId);
+  const isCompleted = status === 'FINISHED' || status === 'NORMAL';
+
+  return {
+    isPipeline,
+    isCompleted,
+    // Matches Backend ExamSession.deploy_policy() & assign_management_policy() strictly:
+    // - Pipeline: CREATED or DEGRADED only.
+    // - Management: CREATED only.
+    canDeployPolicy: isPipeline
+      ? status === 'CREATED' || status === 'DEGRADED'
+      : status === 'CREATED',
+    canMarkReady: !isPipeline && status === 'CREATED' && hasPolicy,
+    canStartNormally: status === 'READY',
+    canForceStart: isPipeline && status === 'DEGRADED',
+    canIntervene: !isPipeline && !isCompleted,
+    canFinish: isPipeline
+      ? status === 'RUNNING'
+      : status === 'CREATED' || status === 'READY' || status === 'RUNNING',
+    canRetryRestore: !isPipeline && status === 'FINISHED',
+  };
 }

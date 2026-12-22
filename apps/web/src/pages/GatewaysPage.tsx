@@ -24,7 +24,7 @@ const bufferLabel = (status: GatewayOperationalState['buffer_status']) => {
 };
 
 const gatewayStatusLabel = (status: string | undefined): string => {
-  if (!status) return 'Chưa rõ';
+  if (!status) return 'Chưa có thông tin';
   const upper = status.toUpperCase();
   if (upper in GATEWAY_STATUS_LABELS) {
     return GATEWAY_STATUS_LABELS[upper as keyof typeof GATEWAY_STATUS_LABELS];
@@ -164,13 +164,25 @@ export const GatewaysPage: React.FC = () => {
 
                 <dl className="grid grid-cols-2 gap-3 mt-4 text-xs font-sans">
                   <div>
-                    <dt className="text-text-muted">Kết nối Backend (Uplink)</dt>
-                    <dd className="font-semibold text-text mt-0.5">
+                    <dt className="text-text-muted">Kết nối lên máy chủ</dt>
+                    <dd
+                      className={
+                        gateway.backend_uplink_status === 'OFFLINE'
+                          ? 'font-semibold text-error-dark mt-0.5'
+                          : gateway.backend_uplink_status === 'DEGRADED'
+                            ? 'font-semibold text-warning-dark mt-0.5'
+                            : 'font-semibold text-text mt-0.5'
+                      }
+                    >
                       {gatewayStatusLabel(gateway.backend_uplink_status)}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-text-muted">Máy trạm kết nối</dt>
+                    <dt className="text-text-muted">
+                      {gateway.status === 'OFFLINE'
+                        ? 'Máy trạm (lần báo cáo cuối)'
+                        : 'Máy trạm kết nối'}
+                    </dt>
                     <dd className="font-semibold text-text mt-0.5">
                       {formatValue(gateway.connected_agent_count)}
                     </dd>
@@ -237,37 +249,41 @@ export const GatewaysPage: React.FC = () => {
                   <dd className="font-bold text-text text-sm mt-0.5">{selected.version}</dd>
                 </div>
                 <div className="p-3 bg-surface border border-border rounded-sm">
-                  <dt className="text-text-muted">Kết nối Backend (Uplink)</dt>
+                  <dt className="text-text-muted">Kết nối máy chủ</dt>
                   <dd className="font-bold text-text text-sm mt-0.5">
                     {gatewayStatusLabel(selected.backend_uplink_status)}
                   </dd>
                 </div>
                 <div className="p-3 bg-surface border border-border rounded-sm">
-                  <dt className="text-text-muted">Số lượng máy trạm kết nối</dt>
+                  <dt className="text-text-muted">
+                    {selected.status === 'OFFLINE'
+                      ? 'Số máy trạm (lần báo cáo cuối)'
+                      : 'Số lượng máy trạm kết nối'}
+                  </dt>
                   <dd className="font-bold text-text text-sm mt-0.5">
                     {formatValue(selected.connected_agent_count)}
                   </dd>
                 </div>
                 <div className="p-3 bg-surface border border-border rounded-sm">
-                  <dt className="text-text-muted">Số sự kiện đang chờ đẩy</dt>
+                  <dt className="text-text-muted">Số sự kiện đang chờ gửi</dt>
                   <dd className="font-bold text-text text-sm mt-0.5">
                     {formatValue(selected.pending_event_count)}
                   </dd>
                 </div>
                 <div className="p-3 bg-surface border border-border rounded-sm">
-                  <dt className="text-text-muted">Trạng thái bộ đệm RAM</dt>
+                  <dt className="text-text-muted">Bộ nhớ đệm tạm</dt>
                   <dd className="font-bold text-text text-sm mt-0.5">
                     {bufferLabel(selected.buffer_status)}
                   </dd>
                 </div>
                 <div className="p-3 bg-surface border border-border rounded-sm">
-                  <dt className="text-text-muted">Tuổi sự kiện chờ lâu nhất</dt>
+                  <dt className="text-text-muted">Sự kiện chờ lâu nhất</dt>
                   <dd className="font-bold text-text text-sm mt-0.5">
                     {formatAge(selected.oldest_pending_event_age)}
                   </dd>
                 </div>
                 <div className="p-3 bg-surface border border-border rounded-sm">
-                  <dt className="text-text-muted">Lần đẩy dữ liệu thành công cuối</dt>
+                  <dt className="text-text-muted">Đồng bộ thành công gần nhất</dt>
                   <dd className="font-bold text-text text-sm mt-0.5">
                     {selected.last_flush_success_at
                       ? formatDateTime(selected.last_flush_success_at)
@@ -275,7 +291,7 @@ export const GatewaysPage: React.FC = () => {
                   </dd>
                 </div>
                 <div className="p-3 bg-surface border border-border rounded-sm sm:col-span-2">
-                  <dt className="text-text-muted">Lỗi lần đẩy dữ liệu gần nhất</dt>
+                  <dt className="text-text-muted">Lỗi đồng bộ gần nhất</dt>
                   <dd className="font-mono text-xs text-error mt-1 break-words">
                     {formatValue(selected.last_flush_error)}
                   </dd>

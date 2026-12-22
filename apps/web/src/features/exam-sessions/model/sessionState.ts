@@ -21,3 +21,17 @@ export function mergeMutatedSession(
     updated_at: updated.updated_at || prev.updated_at,
   };
 }
+
+/**
+ * Verifies an async session mutation/refresh response still belongs to the
+ * currently mounted session AND request generation (guards against A -> B,
+ * A -> B -> A round-trips, and unmount).
+ */
+export function isActiveSessionRequest(
+  currentSessionId: string | undefined,
+  targetSessionId: string,
+  currentEpoch: number,
+  requestEpoch: number,
+): boolean {
+  return currentSessionId === targetSessionId && currentEpoch === requestEpoch;
+}

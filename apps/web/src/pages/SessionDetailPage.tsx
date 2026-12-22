@@ -23,7 +23,10 @@ import {
   FinishSessionModal,
   InterveneStatusModal,
 } from '@/src/features/exam-sessions';
-import { mergeMutatedSession } from '@/src/features/exam-sessions/model/sessionState';
+import {
+  isActiveSessionRequest,
+  mergeMutatedSession,
+} from '@/src/features/exam-sessions/model/sessionState';
 import { createSingleFlightController } from '@/src/shared/lib/singleFlight';
 import {
   WorkstationGrid,
@@ -99,11 +102,13 @@ export const SessionDetailPage: React.FC = () => {
   const gatewayFlightRef = React.useRef(createSingleFlightController());
   const historyOffsetRef = React.useRef(0);
   const isLoadingMoreRef = React.useRef(false);
+  const assignExaminersEpochRef = React.useRef(0);
   const [gatewayStateNote, setGatewayStateNote] = useState<string | null>(null);
 
   // Reset all session-scoped state immediately when switching route /sessions/:sessionId
   useEffect(() => {
     activeSessionIdRef.current = sessionId;
+    assignExaminersEpochRef.current += 1;
     sessionFlightRef.current.reset();
     gatewayFlightRef.current.reset();
     historyOffsetRef.current = 0;
@@ -118,7 +123,16 @@ export const SessionDetailPage: React.FC = () => {
     setActionError(null);
     setInspectingWorkstationId(null);
     setSelectedActivity(null);
+    setIsAssignExaminersOpen(false);
+    setDraftExaminerIds([]);
+    setIsSavingExaminers(false);
     setIsLoading(true);
+    return () => {
+      activeSessionIdRef.current = undefined;
+      assignExaminersEpochRef.current += 1;
+      sessionFlightRef.current.reset();
+      gatewayFlightRef.current.reset();
+    };
   }, [sessionId]);
 
   // Single-flight fetch prevents slow polls from starving/canceling each other
@@ -385,16 +399,56 @@ export const SessionDetailPage: React.FC = () => {
 
   const handleSaveExaminers = async () => {
     if (!session) return;
+    const targetSessionId = session.id;
+    const requestEpoch = ++assignExaminersEpochRef.current;
     setIsSavingExaminers(true);
     setActionError(null);
     try {
-      await assignSessionExaminers(session.id, draftExaminerIds);
+      await assignSessionExaminers(targetSessionId, draftExaminerIds);
+      if (
+        !isActiveSessionRequest(
+          activeSessionIdRef.current,
+          targetSessionId,
+          assignExaminersEpochRef.current,
+          requestEpoch,
+        )
+      ) {
+        return;
+      }
       await fetchSessionData({ isBackground: true });
+      if (
+        !isActiveSessionRequest(
+          activeSessionIdRef.current,
+          targetSessionId,
+          assignExaminersEpochRef.current,
+          requestEpoch,
+        )
+      ) {
+        return;
+      }
       setIsAssignExaminersOpen(false);
     } catch (err: any) {
-      setActionError(err.message || 'Không thể cập nhật danh sách giám thị.');
+      if (
+        isActiveSessionRequest(
+          activeSessionIdRef.current,
+          targetSessionId,
+          assignExaminersEpochRef.current,
+          requestEpoch,
+        )
+      ) {
+        setActionError(err.message || 'Không thể cập nhật danh sách giám thị.');
+      }
     } finally {
-      setIsSavingExaminers(false);
+      if (
+        isActiveSessionRequest(
+          activeSessionIdRef.current,
+          targetSessionId,
+          assignExaminersEpochRef.current,
+          requestEpoch,
+        )
+      ) {
+        setIsSavingExaminers(false);
+      }
     }
   };
 

@@ -54,9 +54,12 @@ export function createSingleFlightController(): SingleFlightController {
     const activeEpoch = epoch;
     try {
       await executeEntry(next.task, activeEpoch);
-      if (epoch === activeEpoch) next.resolve();
+      // Always settle an already-started entry's Promise even if reset() bumped
+      // epoch while it was running. Epoch only guards scheduler state inside
+      // executeEntry() so stale tasks never touch inFlight or drain() new work.
+      next.resolve();
     } catch (err) {
-      if (epoch === activeEpoch) next.reject(err);
+      next.reject(err);
     }
   };
 

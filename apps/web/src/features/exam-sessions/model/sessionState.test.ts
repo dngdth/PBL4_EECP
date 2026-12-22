@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { ExamSession } from '@/src/domain';
-import { mergeMutatedSession } from './sessionState';
+import { isActiveSessionRequest, mergeMutatedSession } from './sessionState';
 import { createSingleFlightController } from '@/src/shared/lib/singleFlight';
 import { canReplayEvidenceItem, filterEvidenceForScope } from '@/src/shared/ui/screen-evidence-guard';
 import { listSecurityEvents } from '../services/sessionApi';
@@ -196,6 +196,193 @@ test('P2-03: single-flight coalesces background polls without overwriting manual
   await old;
 });
 
+function createDeferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+test('single-flight settles a drained running task when reset() runs before it resolves', async () => {
+  const ctrl = createSingleFlightController();
+  const taskA = createDeferred();
+  const taskB = createDeferred();
+  const events: string[] = [];
+
+  const pA = ctrl.run(() => {
+    events.push('A:start');
+    return taskA.promise;
+  });
+  const pB = ctrl.run(() => {
+    events.push('B:start');
+    return taskB.promise;
+  });
+
+  // Finish A so drain() dequeues B and starts B
+  taskA.resolve();
+  await pA;
+  await Promise.resolve();
+  assert.deepEqual(events, ['A:start', 'B:start']);
+  assert.equal(ctrl.isInFlight(), true);
+
+  // reset() runs while B is already dequeued and executing
+  let bSettled = false;
+  const pBObserved = pB.then(() => {
+    bSettled = true;
+  });
+  ctrl.reset();
+  assert.equal(ctrl.isInFlight(), false);
+  assert.equal(bSettled, false);
+
+  // B finishes after reset(): its Promise MUST resolve rather than hang forever
+  taskB.resolve();
+  await pBObserved;
+  assert.equal(bSettled, true);
+  assert.equal(ctrl.isInFlight(), false);
+});
+
+test('single-flight settles a drained running task when reset() runs before it rejects', async () => {
+  const ctrl = createSingleFlightController();
+  const taskA = createDeferred();
+  const taskB = createDeferred();
+  let bStarted = false;
+
+  const pA = ctrl.run(() => taskA.promise);
+  const pB = ctrl.run(() => {
+    bStarted = true;
+    return taskB.promise;
+  });
+
+  // Finish A so drain() dequeues B and starts B
+  taskA.resolve();
+  await pA;
+  await Promise.resolve();
+  assert.equal(bStarted, true);
+  assert.equal(ctrl.isInFlight(), true);
+
+  ctrl.reset();
+  assert.equal(ctrl.isInFlight(), false);
+
+  // B rejects after reset(): its Promise MUST reject cleanly with B's error
+  const boom = new Error('stale task failed');
+  const settled = assert.rejects(pB, (err: unknown) => err === boom);
+  taskB.reject(boom);
+  await settled;
+  assert.equal(ctrl.isInFlight(), false);
+});
+
+test('single-flight prevents stale post-reset task completion from affecting new generation', async () => {
+  const ctrl = createSingleFlightController();
+  const taskA = createDeferred();
+  const taskB = createDeferred();
+  const taskC = createDeferred();
+  const taskD = createDeferred();
+  const events: string[] = [];
+
+  const pA = ctrl.run(() => {
+    events.push('A:start');
+    return taskA.promise;
+  });
+  const pB = ctrl.run(() => {
+    events.push('B:start');
+    return taskB.promise;
+  });
+
+  taskA.resolve();
+  await pA;
+  await Promise.resolve();
+  assert.deepEqual(events, ['A:start', 'B:start']);
+
+  // Reset generation, then start new task C and queue D in the new generation
+  ctrl.reset();
+  const pC = ctrl.run(() => {
+    events.push('C:start');
+    return taskC.promise;
+  });
+  const pD = ctrl.run(() => {
+    events.push('D:start');
+    return taskD.promise;
+  });
+  assert.deepEqual(events, ['A:start', 'B:start', 'C:start']);
+  assert.equal(ctrl.isInFlight(), true);
+
+  // Stale task B completes while C is still active: must NOT flip inFlight or drain D
+  taskB.resolve();
+  await pB;
+  await Promise.resolve();
+  assert.equal(ctrl.isInFlight(), true);
+  assert.deepEqual(events, ['A:start', 'B:start', 'C:start']);
+
+  // Completing C must now drain D normally
+  taskC.resolve();
+  await pC;
+  await Promise.resolve();
+  assert.deepEqual(events, ['A:start', 'B:start', 'C:start', 'D:start']);
+  assert.equal(ctrl.isInFlight(), true);
+
+  taskD.resolve();
+  await pD;
+  assert.equal(ctrl.isInFlight(), false);
+});
+
+test('single-flight reset() resolves all queued background and normal entries without running them', async () => {
+  const ctrl = createSingleFlightController();
+  const taskA = createDeferred();
+  const started: string[] = [];
+
+  const pA = ctrl.run(() => {
+    started.push('A');
+    return taskA.promise;
+  });
+  const pBg1 = ctrl.run(async () => { started.push('bg1'); }, { priority: 'background' });
+  const pBg2 = ctrl.run(async () => { started.push('bg2'); }, { priority: 'background' });
+  const pNorm1 = ctrl.run(async () => { started.push('norm1'); }, { priority: 'normal' });
+  const pNorm2 = ctrl.run(async () => { started.push('norm2'); }, { priority: 'normal' });
+
+  ctrl.reset();
+  assert.equal(ctrl.isInFlight(), false);
+
+  // All entries that were still queued must resolve immediately without executing
+  await Promise.all([pBg1, pBg2, pNorm1, pNorm2]);
+  assert.deepEqual(started, ['A']);
+
+  taskA.resolve();
+  await pA;
+  assert.deepEqual(started, ['A']);
+  assert.equal(ctrl.isInFlight(), false);
+});
+
+test('single-flight preserves background-coalescing and normal queue ordering across multiple entries', async () => {
+  const ctrl = createSingleFlightController();
+  const taskA = createDeferred();
+  const taskN1 = createDeferred();
+  const taskN2 = createDeferred();
+  const started: string[] = [];
+
+  const pA = ctrl.run(() => { started.push('A'); return taskA.promise; }, { priority: 'background' });
+  const pBg1 = ctrl.run(async () => { started.push('bg1'); }, { priority: 'background' });
+  const pN1 = ctrl.run(() => { started.push('N1'); return taskN1.promise; }, { priority: 'normal' });
+  const pBg2 = ctrl.run(async () => { started.push('bg2'); }, { priority: 'background' });
+  const pN2 = ctrl.run(() => { started.push('N2'); return taskN2.promise; }, { priority: 'normal' });
+
+  taskA.resolve();
+  await Promise.all([pA, pBg1, pBg2]);
+  await Promise.resolve();
+  assert.deepEqual(started, ['A', 'N1']);
+
+  taskN1.resolve();
+  await pN1;
+  await Promise.resolve();
+  assert.deepEqual(started, ['A', 'N1', 'N2']);
+
+  taskN2.resolve();
+  await pN2;
+  assert.equal(ctrl.isInFlight(), false);
+});
+
 test('P2-04: listSecurityEvents sends agent_id, offset, and limit cleanly', async () => {
   const store = new Map<string, string>();
   Object.defineProperty(globalThis, 'sessionStorage', {
@@ -229,4 +416,64 @@ test('P2-04: listSecurityEvents sends agent_id, offset, and limit cleanly', asyn
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('isActiveSessionRequest guards stale handleSaveExaminers across session switch, A->B->A, and unmount', async () => {
+  // Active matching request
+  assert.equal(isActiveSessionRequest('SES-A', 'SES-A', 1, 1), true);
+  // Switched to another session
+  assert.equal(isActiveSessionRequest('SES-B', 'SES-A', 2, 1), false);
+  // Returned to SES-A (round-trip): old epoch 1 must still be rejected against epoch 3
+  assert.equal(isActiveSessionRequest('SES-A', 'SES-A', 3, 1), false);
+  // Unmounted component (activeSessionIdRef cleared to undefined)
+  assert.equal(isActiveSessionRequest(undefined, 'SES-A', 4, 1), false);
+
+  // Deterministic async simulation of handleSaveExaminers race during A -> B switch
+  let activeSessionId: string | undefined = 'SES-A';
+  let epoch = 1;
+  let modalOpen = true;
+  let saving = false;
+  let actionError: string | null = null;
+  let refreshedSessions: string[] = [];
+
+  const saveDeferred = createDeferred();
+  const runSave = async (targetSessionId: string) => {
+    const requestEpoch = ++epoch;
+    saving = true;
+    actionError = null;
+    try {
+      await saveDeferred.promise;
+      if (!isActiveSessionRequest(activeSessionId, targetSessionId, epoch, requestEpoch)) {
+        return;
+      }
+      refreshedSessions.push(targetSessionId);
+      modalOpen = false;
+    } catch (err: any) {
+      if (isActiveSessionRequest(activeSessionId, targetSessionId, epoch, requestEpoch)) {
+        actionError = err.message;
+      }
+    } finally {
+      if (isActiveSessionRequest(activeSessionId, targetSessionId, epoch, requestEpoch)) {
+        saving = false;
+      }
+    }
+  };
+
+  const pSaveA = runSave('SES-A');
+  assert.equal(saving, true);
+
+  // Switch to SES-B and open a fresh modal there
+  activeSessionId = 'SES-B';
+  epoch += 1;
+  saving = false;
+  modalOpen = true;
+
+  // Stale SES-A save resolves late: must NOT refresh, close SES-B modal, or mutate saving/error
+  saveDeferred.resolve();
+  await pSaveA;
+
+  assert.deepEqual(refreshedSessions, []);
+  assert.equal(modalOpen, true);
+  assert.equal(saving, false);
+  assert.equal(actionError, null);
 });

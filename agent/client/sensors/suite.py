@@ -18,7 +18,7 @@ class SensorSuite:
         sensors: tuple[PollingSensor, ...],
         *,
         health_sensor: PollingSensor | None = None,
-        health_update: Callable[[ServiceHealth, str | None], None] | None = None,
+        health_update: Callable[[ServiceHealth | None, str | None], None] | None = None,
         log: Callable[[str], None] = print,
     ):
         self._sensors = sensors

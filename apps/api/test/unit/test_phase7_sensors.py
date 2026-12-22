@@ -361,5 +361,5 @@ def test_service_health_deactivation_clears_ephemeral_state() -> None:
 
     sensor.deactivate()
 
-    assert sensor.service_health == ServiceHealth.HEALTHY
+    assert sensor.service_health is None
     assert sensor.active_policy_hash is None

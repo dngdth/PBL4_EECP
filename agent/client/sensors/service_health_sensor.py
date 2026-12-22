@@ -42,7 +42,7 @@ class ServiceHealthSensor:
         self._next_check = 0.0
         self._available: bool | None = None
         self._mismatch: tuple[str, str | None] | None = None
-        self.service_health = ServiceHealth.HEALTHY
+        self.service_health: ServiceHealth | None = None
         self.active_policy_hash: str | None = None
 
     def activate(self, session_id: str, payload: dict[str, Any]) -> None:
@@ -60,7 +60,7 @@ class ServiceHealthSensor:
         self._mismatch = None
         self._available = None
         self.active_policy_hash = None
-        self.service_health = ServiceHealth.HEALTHY
+        self.service_health = None
 
     def poll(self) -> None:
         session_id = self._session_id

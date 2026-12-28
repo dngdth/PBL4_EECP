@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Monitor, Plus, Trash2, CheckCircle2, AlertCircle, Wifi, WifiOff, Check } from 'lucide-react';
+import { Monitor, Plus, Trash2 } from 'lucide-react';
 import { Agent } from '@/src/domain';
 import { cn } from '@/src/shared/lib/cn';
 import { Button } from '@/src/shared/ui/button';
@@ -52,20 +52,12 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
     setNewWsInput('');
   };
 
-  const handleQuickAddBatch = (prefix: string, count: number) => {
-    const batch = Array.from({ length: count }, (_, i) => {
-      const num = String(i + 1).padStart(2, '0');
-      return `${prefix}${num}`;
-    });
-    onChange(Array.from(new Set([...selectedWorkstationIds, ...batch])));
-  };
-
   return (
     <div className="space-y-4">
       {/* Header with Quick Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <label className="text-xs font-sans font-bold uppercase tracking-wider text-text flex items-center gap-1.5">
+          <label className="text-sm font-sans font-semibold text-text flex items-center gap-1.5">
             <Monitor className="w-4 h-4 text-primary" />
             <span>Danh sách máy trạm tham gia thi ({selectedWorkstationIds.length}) *</span>
           </label>
@@ -92,21 +84,6 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
               </button>
             </>
           )}
-
-          <button
-            type="button"
-            onClick={() => handleQuickAddBatch('PC', 12)}
-            className="px-2 py-1 bg-surface-subtle hover:bg-border/40 border border-border rounded text-[11px] font-medium text-text cursor-pointer transition-colors"
-          >
-            +12 PC mẫu
-          </button>
-          <button
-            type="button"
-            onClick={() => handleQuickAddBatch('PC', 24)}
-            className="px-2 py-1 bg-surface-subtle hover:bg-border/40 border border-border rounded text-[11px] font-medium text-text cursor-pointer transition-colors"
-          >
-            +24 PC mẫu
-          </button>
           {selectedWorkstationIds.length > 0 && (
             <button
               type="button"
@@ -121,8 +98,8 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
 
       {/* Real Agents Grid (if registered on backend) */}
       {isLoading ? (
-        <div className="p-3 bg-surface-subtle border border-border rounded text-xs text-text-muted animate-pulse">
-          Đang kết nối danh sách máy trạm (Agent Daemon)...
+        <div className="p-3 bg-surface-subtle border border-border rounded text-xs text-text-muted">
+          Đang tải danh sách máy trạm...
         </div>
       ) : agents.length > 0 ? (
         <div className="space-y-2">
@@ -152,7 +129,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                     <span
                       className={cn(
                         'w-2 h-2 rounded-full',
-                        isOnline ? 'bg-success animate-pulse' : 'bg-text-subtle'
+                        isOnline ? 'bg-success' : 'bg-text-subtle'
                       )}
                       title={isOnline ? 'Agent trực tuyến' : 'Agent ngoại tuyến'}
                     />
@@ -210,7 +187,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
         </div>
       ) : (
         <div className="p-4 bg-surface-subtle border border-dashed border-border rounded text-center text-xs text-text-muted">
-          Chưa chọn máy trạm nào. Hãy chọn từ danh sách Agent hoặc bấm "+12 PC mẫu".
+          Chưa chọn máy trạm nào. Hãy chọn từ danh sách Agent đã đăng ký hoặc nhập mã máy thủ công.
         </div>
       )}
     </div>

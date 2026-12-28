@@ -122,7 +122,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed = false, onToggleCol
               EECP Exam Control
             </span>
             <span className="text-text-muted">
-              {authEnforced ? 'Bảo mật: Bật' : 'Chế độ thử nghiệm'}
+              {authEnforced ? 'Xác thực: Bật' : 'Chế độ thử nghiệm'}
             </span>
           </div>
         )}

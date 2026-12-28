@@ -1,86 +1,195 @@
 import React from 'react';
 import { SessionStatus } from '@/src/domain';
-import { getLifecycleSteps, getStepIndex } from '../model/lifecycle';
 import { cn } from '@/src/shared/lib/cn';
-import { Check } from 'lucide-react';
+import { AlertTriangle, Check } from 'lucide-react';
 
 export interface SessionLifecycleStepperProps {
   status: SessionStatus;
   hasGateway?: boolean;
+  forceStarted?: boolean;
+  forceStartReason?: string | null;
   updatedAt?: string;
+}
+
+const DISPLAY_STAGES = [
+  { key: 'CREATED', label: 'Đã tạo' },
+  { key: 'PREPARE', label: 'Chuẩn bị' },
+  { key: 'EXAM', label: 'Thi' },
+  { key: 'RESTORE', label: 'Khôi phục' },
+  { key: 'DONE', label: 'Hoàn tất' },
+] as const;
+
+function getDisplayStageIndex(status: SessionStatus): number {
+  switch (status) {
+    case 'CREATED':
+      return 0;
+    case 'DEPLOYING':
+    case 'PREFLIGHT':
+    case 'READY':
+    case 'DEGRADED':
+      return 1;
+    case 'RUNNING':
+      return 2;
+    case 'RESTORING':
+      return 3;
+    case 'NORMAL':
+    case 'FINISHED':
+      return 4;
+    default:
+      return 0;
+  }
 }
 
 export const SessionLifecycleStepper: React.FC<SessionLifecycleStepperProps> = ({
   status,
-  hasGateway = false,
+  forceStarted = false,
+  forceStartReason,
 }) => {
-  const steps = getLifecycleSteps(hasGateway);
-  const activeIndex = getStepIndex(status, hasGateway);
+  const activeIndex = getDisplayStageIndex(status);
+
+  const getSubLabel = (key: (typeof DISPLAY_STAGES)[number]['key']): string | null => {
+    if (key === 'PREPARE') {
+      if (status === 'DEGRADED') return 'Còn cảnh báo';
+      if (forceStarted && activeIndex > 1) return 'Còn cảnh báo';
+      if (status === 'DEPLOYING') return 'Đang triển khai';
+      if (status === 'PREFLIGHT') return 'Đang kiểm tra';
+      if (status === 'READY') return 'Sẵn sàng';
+    }
+    if (key === 'RESTORE' && status === 'RESTORING') {
+      return 'Đang thực hiện';
+    }
+    return null;
+  };
 
   return (
-    <nav aria-label="Vòng đời ca thi" className="bg-surface border border-border rounded-sm px-4 py-3 sm:px-6 sm:py-4 w-full shadow-2xs">
-      <div className="overflow-x-auto no-scrollbar py-1">
-        <ol className="flex items-center justify-between min-w-[580px] sm:min-w-0 w-full gap-1.5 list-none m-0 p-0">
-          {steps.map((step, idx) => {
-            const isPassed = idx < activeIndex;
-            const isCurrent = idx === activeIndex;
-            const isLast = idx === steps.length - 1;
+    <nav
+      aria-label="Vòng đời ca thi"
+      className="bg-surface border border-border rounded-lg px-4 py-3.5 sm:px-6 sm:py-4 w-full shadow-2xs"
+    >
+      <ol className="grid grid-cols-5 items-start w-full list-none m-0 p-0">
+        {DISPLAY_STAGES.map((stage, idx) => {
+          const isPassed = idx < activeIndex;
+          const isCurrent = idx === activeIndex;
+          // Do NOT assume a session without Gateway skips recovery — keep Khôi phục neutral
+          // until Backend explicitly confirms restoration (NORMAL) or RESTORING completes.
+          const isUnconfirmedRestore =
+            stage.key === 'RESTORE' && status === 'FINISHED';
+          const isWarningState =
+            stage.key === 'PREPARE' &&
+            (status === 'DEGRADED' || (forceStarted && activeIndex > 1));
+          const isTerminalComplete =
+            isCurrent && stage.key === 'DONE' && status === 'NORMAL';
+          const subLabel = getSubLabel(stage.key);
 
-            return (
-              <li key={step.key} className="flex-1 flex items-center min-w-0 last:flex-initial">
-                <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 select-none">
-                  {/* Indicator Dot */}
-                  {isPassed ? (
-                    <span className="w-6 h-6 rounded-full bg-success text-surface flex items-center justify-center shrink-0 shadow-2xs ring-2 ring-success/20">
-                      <Check className="w-3.5 h-3.5 stroke-[3]" />
-                    </span>
-                  ) : isCurrent ? (
-                    <span className="w-6 h-6 rounded-full bg-primary text-surface flex items-center justify-center shrink-0 ring-4 ring-primary/25 shadow-xs animate-pulse">
-                      <span className="w-2 h-2 rounded-full bg-surface" />
-                    </span>
-                  ) : (
-                    <span className="w-6 h-6 rounded-full border-2 border-border bg-surface-subtle flex items-center justify-center shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-text-subtle/40" />
-                    </span>
+          const leftLineActive =
+            idx > 0 && idx <= activeIndex && !isUnconfirmedRestore && !(stage.key === 'DONE' && status === 'FINISHED');
+          const rightLineActive =
+            idx < DISPLAY_STAGES.length - 1 && idx < activeIndex && !isUnconfirmedRestore;
+          const rightLineWarning =
+            stage.key === 'PREPARE' && forceStarted && activeIndex > 1;
+
+          return (
+            <li
+              key={stage.key}
+              className="relative flex flex-col items-center text-center min-w-0 px-1"
+              title={
+                isWarningState
+                  ? forceStartReason
+                    ? `Còn cảnh báo: ${forceStartReason}`
+                    : 'Ca thi có cảnh báo ở giai đoạn chuẩn bị (chưa đạt đầy đủ điều kiện sẵn sàng)'
+                  : stage.key === 'RESTORE' && status === 'RESTORING'
+                    ? 'Chưa hoàn tất — đang chờ máy trạm và Gateway xác nhận khôi phục cấu hình'
+                    : isUnconfirmedRestore
+                      ? 'Backend chưa xác nhận hoàn tất khôi phục cấu hình'
+                      : undefined
+              }
+            >
+              {/* Equal-width connector lines aligned with icon vertical center */}
+              {idx > 0 && (
+                <div
+                  aria-hidden="true"
+                  className={cn(
+                    'absolute top-[11px] left-0 right-1/2 h-[2px]',
+                    isWarningState && idx === activeIndex
+                      ? 'bg-warning'
+                      : leftLineActive
+                        ? 'bg-success'
+                        : 'bg-border',
                   )}
+                />
+              )}
+              {idx < DISPLAY_STAGES.length - 1 && (
+                <div
+                  aria-hidden="true"
+                  className={cn(
+                    'absolute top-[11px] left-1/2 right-0 h-[2px]',
+                    rightLineWarning
+                      ? 'bg-warning'
+                      : rightLineActive
+                        ? 'bg-success'
+                        : isCurrent
+                          ? 'bg-primary/40'
+                          : 'bg-border',
+                  )}
+                />
+              )}
 
-                  {/* Step Label */}
-                  <span
-                    className={cn(
-                      'text-xs sm:text-sm tracking-tight whitespace-nowrap',
-                      isCurrent
-                        ? 'text-primary font-bold'
-                        : isPassed
-                        ? 'text-text font-semibold'
-                        : 'text-text-muted font-normal'
-                    )}
-                  >
-                    {step.label}
+              {/* Icon circle (static — no decorative pulse animations) */}
+              <div className="relative z-10 flex items-center justify-center">
+                {isWarningState ? (
+                  <span className="w-6 h-6 rounded-full bg-warning text-surface flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-3.5 h-3.5 stroke-[2.5]" />
                   </span>
-                </div>
-
-                {/* Connecting Line - prominent green/orange path */}
-                {!isLast && (
-                  <div className="flex-1 mx-2 sm:mx-3 h-1.5 bg-border/60 rounded-full overflow-hidden min-w-[20px]">
-                    <div
-                      className={cn(
-                        'h-full rounded-full transition-all duration-300',
-                        idx < activeIndex - 1
-                          ? 'w-full bg-success'
-                          : idx === activeIndex - 1
-                          ? 'w-full bg-gradient-to-r from-success via-primary/80 to-primary'
-                          : isCurrent
-                          ? 'w-1/4 bg-primary/40'
-                          : 'w-0 bg-transparent'
-                      )}
-                    />
-                  </div>
+                ) : isUnconfirmedRestore ? (
+                  <span className="w-6 h-6 rounded-full border-2 border-border bg-surface text-text-muted flex items-center justify-center shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-text-subtle" />
+                  </span>
+                ) : isPassed || isTerminalComplete ? (
+                  <span className="w-6 h-6 rounded-full bg-success text-surface flex items-center justify-center shrink-0">
+                    <Check className="w-3.5 h-3.5 stroke-[3]" />
+                  </span>
+                ) : isCurrent ? (
+                  <span className="w-6 h-6 rounded-full bg-primary text-surface flex items-center justify-center shrink-0">
+                    <span className="w-2 h-2 rounded-full bg-surface" />
+                  </span>
+                ) : (
+                  <span className="w-6 h-6 rounded-full border-2 border-border bg-surface flex items-center justify-center shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-text-subtle/60" />
+                  </span>
                 )}
-              </li>
-            );
-          })}
-        </ol>
-      </div>
+              </div>
+
+              {/* Label below icon */}
+              <span
+                className={cn(
+                  'mt-2 text-[13px] sm:text-sm leading-tight break-words max-w-full',
+                  isWarningState
+                    ? 'text-warning-dark font-semibold'
+                    : isCurrent
+                      ? 'text-primary-dark font-semibold'
+                      : isPassed || isTerminalComplete
+                        ? 'text-text font-medium'
+                        : 'text-text-muted font-normal',
+                )}
+              >
+                {stage.label}
+              </span>
+
+              {/* Optional secondary state sub-label (not a separate step) */}
+              {subLabel && (
+                <span
+                  className={cn(
+                    'mt-0.5 text-xs leading-tight font-medium break-words max-w-full',
+                    isWarningState ? 'text-warning-dark' : 'text-text-muted',
+                  )}
+                >
+                  {subLabel}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
     </nav>
   );
 };

@@ -54,6 +54,8 @@ export interface ExamSession {
   gateway_id: string | null;
   gateway_policy_hash?: string | null;
   gateway_restored?: boolean;
+  force_started?: boolean;
+  force_start_reason?: string | null;
   status: SessionStatus;
   workstations: Workstation[];
   agents?: Agent[];
@@ -64,6 +66,10 @@ export interface ExamSession {
   updated_at: string;
   activity_log: ActivityItem[];
   security_events: SecurityEvent[];
+  /** Authoritative total count returned by Backend /security-events pagination metadata. */
+  security_events_total?: number;
+  security_events_offset?: number;
+  security_events_limit?: number;
 }
 
 export interface SecurityEvent {
@@ -74,6 +80,8 @@ export interface SecurityEvent {
   severity: 'INFO' | 'WARNING' | 'CRITICAL';
   category: string;
   action: string;
+  destination?: string | null;
+  correlation_id?: string | null;
   occurred_at: string;
   source?: string | null;
   process_name?: string | null;

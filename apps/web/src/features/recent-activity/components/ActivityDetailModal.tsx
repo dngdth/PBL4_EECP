@@ -118,27 +118,19 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
 
   const sourceInfo = getSourceInfo(activity.source);
   
-  // Extract or synthesize structured details
-  const eventCode = activity.details?.code || `EVT_${activity.source.toUpperCase()}_${activity.level}`;
-  const payloadData = activity.details?.payload || {
-    id: activity.id,
-    source: activity.source,
-    level: activity.level,
-    message: activity.message,
-    timestamp: activity.timestamp,
-  };
-  const remediation = activity.details?.remediation || (
-    activity.level === 'WARNING' || activity.level === 'ERROR'
-      ? 'Kiểm tra máy trạm phát sinh sự cố, khắc phục các kết nối bất thường và tiến hành chạy lại tiền kiểm.'
-      : 'Sự kiện vận hành thông thường được ghi nhận và lưu trữ vào sổ nhật ký giám thị.'
-  );
+  // Use authoritative event code from Backend/mapper; never fabricate fake event codes
+  const eventCode = activity.details?.code || null;
+  const payloadData = activity.details?.payload || null;
+  const remediation = activity.details?.remediation || null;
 
-  // Check if a workstation ID is referenced in payload or message (e.g. PC03)
-  const workstationIdMatch = typeof payloadData === 'object' && payloadData?.workstation_id
-    ? payloadData.workstation_id
-    : activity.message.match(/PC\d+/i)?.[0];
+  // Prefer structured workstation_id from payload instead of brittle PC\d+ regex
+  const workstationIdMatch =
+    payloadData && typeof payloadData === 'object' && typeof payloadData.workstation_id === 'string'
+      ? payloadData.workstation_id
+      : undefined;
 
   const handleCopy = () => {
+    if (!payloadData) return;
     const jsonStr = typeof payloadData === 'string' ? payloadData : JSON.stringify(payloadData, null, 2);
     navigator.clipboard.writeText(jsonStr);
     setCopiedJson(true);
@@ -150,11 +142,11 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       title="Chi tiết sự kiện & Nhật ký hoạt động"
-      description={`Mã sự kiện: ${eventCode} • Ghi nhận tại thời điểm ${formatDateTime(activity.timestamp)}`}
+      description={`${eventCode ? `Loại: ${eventCode} • ` : ''}Ghi nhận lúc ${formatDateTime(activity.timestamp)}`}
       maxWidth="lg"
     >
       <div className="space-y-4 font-sans text-xs">
-        {sessionId && isOpen && typeof payloadData === 'object' && payloadData.evidence_id && (
+        {sessionId && isOpen && payloadData && typeof payloadData === 'object' && payloadData.evidence_id && (
           <ScreenEvidencePanel sessionId={sessionId} evidenceId={String(payloadData.evidence_id)}
             allowCapture={allowScreenCapture} />
         )}

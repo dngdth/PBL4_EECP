@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Shield, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Shield, ShieldAlert } from 'lucide-react';
 import { Modal } from '@/src/shared/ui/modal';
 import { Button } from '@/src/shared/ui/button';
 import { Input } from '@/src/shared/ui/input';
@@ -20,28 +20,39 @@ export const DeployPolicyModal: React.FC<DeployPolicyModalProps> = ({
   session,
   onSuccess,
 }) => {
-  const [policyName, setPolicyName] = useState<string>(
-    session.policy?.name || 'StandardExamPolicy_PBL4'
-  );
+  const [policyName, setPolicyName] = useState<string>(session.policy?.name || '');
   const [blockProhibitedApps, setBlockProhibitedApps] = useState<boolean>(
-    session.policy?.strict_mode ?? true
+    session.policy?.strict_mode ?? false,
   );
   const [networkBlock, setNetworkBlock] = useState<boolean>(
-    session.policy?.network_lockdown ?? true
+    session.policy?.network_lockdown ?? false,
   );
   const [usbBlocked, setUsbBlocked] = useState<boolean>(
-    session.policy?.usb_storage_blocked ?? true
+    session.policy?.usb_storage_blocked ?? false,
   );
+  // Preserve explicit empty lists when editing an existing policy; NEVER inject fake executables
   const [deniedProcesses, setDeniedProcesses] = useState<string>(
-    session.policy?.denied_processes?.join(', ') ||
-      'chatgpt.exe, anydesk.exe, teamviewer.exe, ultraviewer.exe'
+    session.policy ? session.policy.denied_processes?.join(', ') ?? '' : '',
   );
   const [allowedProcesses, setAllowedProcesses] = useState<string>(
-    session.policy?.allowed_processes?.join(', ') || 'exam-browser.exe'
+    session.policy ? session.policy.allowed_processes?.join(', ') ?? '' : '',
   );
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setPolicyName(session.policy?.name || '');
+    setBlockProhibitedApps(session.policy?.strict_mode ?? false);
+    setNetworkBlock(session.policy?.network_lockdown ?? false);
+    setUsbBlocked(session.policy?.usb_storage_blocked ?? false);
+    setDeniedProcesses(session.policy ? session.policy.denied_processes?.join(', ') ?? '' : '');
+    setAllowedProcesses(session.policy ? session.policy.allowed_processes?.join(', ') ?? '' : '');
+    setErrorMsg(null);
+    // Sync only when modal opens so background polling doesn't overwrite user edits
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, session.id]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

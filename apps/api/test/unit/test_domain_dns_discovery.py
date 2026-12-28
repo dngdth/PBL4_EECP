@@ -188,6 +188,62 @@ def test_powershell_handles_numeric_and_named_types_and_queries_cached_subdomain
     }
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell cache fields")
+def test_powershell_ignores_invalid_cache_addresses_and_preserves_valid_answers():
+    cache_mock = r"""
+function Get-DnsClientCache {
+    [pscustomobject]@{Name='unrelated.example';Type=1;Data='not-an-address'}
+    [pscustomobject]@{Name='custom.example';Type=1;Data='(null)'}
+    [pscustomobject]@{Name='custom.example';Type=28;Data='   '}
+    [pscustomobject]@{Name='api.custom.example';Type=5;Data='edge.cdn.example'}
+    [pscustomobject]@{Name='edge.cdn.example';Type=1;Data=@('203.0.113.8','invalid')}
+    [pscustomobject]@{Name='edge.cdn.example';Type=28;Data='2001:db8::8'}
+}
+"""
+
+    def runner(args, **options):
+        args = list(args)
+        args[-1] = cache_mock + args[-1].replace(
+            "param([string]$name)",
+            "param([string]$name)\n"
+            "function Resolve-DnsName { [pscustomobject]@{IPAddress='203.0.113.9'} }\n",
+        )
+        return subprocess.run(args, **options)
+
+    resolver = WindowsDomainResolver(runner=runner, observe_cache=True)
+    resolver.observe()
+    assert resolver.cached_addresses(["custom.example"]) == {
+        "custom.example": ("2001:db8::8", "203.0.113.8"),
+    }
+    assert resolver.resolve(["custom.example"]) == {
+        "custom.example": ("2001:db8::8", "203.0.113.8", "203.0.113.9"),
+    }
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell cache fields")
+def test_invalid_cache_without_dns_answers_does_not_apply_policy(tmp_path):
+    def runner(args, **options):
+        args = list(args)
+        args[-1] = (
+            "function Get-DnsClientCache {\n"
+            " [pscustomobject]@{Name='custom.example';Type=1;Data='not-an-address'}\n"
+            "}\n"
+            + args[-1].replace(
+                "param([string]$name)",
+                "param([string]$name)\nfunction Resolve-DnsName { throw 'no answer' }\n",
+            )
+        )
+        return subprocess.run(args, **options)
+
+    resolver, firewall = WindowsDomainResolver(runner=runner), Firewall()
+    enforcer = make_enforcer(tmp_path, resolver=resolver, firewall=firewall)
+    with pytest.raises(OSError, match="no real IP for custom.example"):
+        enforcer.apply(payload(["custom.example"]))
+    assert not firewall.rules
+    assert not (tmp_path / "policy.json").exists()
+    assert (tmp_path / "hosts").read_text() == "127.0.0.1 localhost\n"
+
+
 def test_diagnostic_distinguishes_unknown_flows_missing_rules_and_configured_rules():
     state = {"domain_addresses": {"custom.example": ["203.0.113.10"]}}
     rule = {

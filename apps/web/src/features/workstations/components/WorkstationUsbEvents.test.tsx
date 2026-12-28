@@ -51,6 +51,8 @@ test('USB panel is placed above screenshot evidence in the workstation evidence 
     workstation={session.workstations[0]} sessionId="SES-USB" sessionStatus="RUNNING"
     initialTab="evidence" />);
   const usbIndex = html.indexOf('USB lưu trữ');
+  const processIndex = html.indexOf('Ứng dụng bị cấm');
   const imageIndex = html.indexOf('Ảnh màn hình');
   assert.ok(usbIndex >= 0 && imageIndex > usbIndex);
+  assert.ok(processIndex >= 0 && imageIndex > processIndex);
 });

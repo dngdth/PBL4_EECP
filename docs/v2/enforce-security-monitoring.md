@@ -25,6 +25,24 @@ Agent Service -> Service SQLite journal -> authenticated read/ack Named Pipe IPC
   -> scoped Realtime notification (/api/v1/ws) -> Examiner Dashboard security timeline
 ```
 
+### Process alerts during the exam
+
+`APPLY_POLICY` can enforce application restrictions before `START_SESSION`, but
+the Backend only accepts live `FORBIDDEN_PROCESS_DETECTED` and process-category
+`ENFORCEMENT_ACTION` alerts once the exam is RUNNING. During CREATED, DEPLOYING,
+PREFLIGHT, READY and DEGRADED these events are rejected and do not create Web
+alerts or incidents. Existing late-delivery rules for evidence from an exam that
+has already run remain in place.
+
+The workstation's **Bằng chứng** tab shows **Ứng dụng bị cấm** above screenshots,
+including the application name, occurrence time and actual enforcement outcome.
+It refreshes every five seconds while that tab is open and queries process events
+separately so website event volume cannot hide them.
+
+An `ACCEPTED` receipt from `GW-A` means the Gateway persisted the event, not that the
+Backend committed it. Terminally rejected historical events remain quarantined;
+deploying this fix does not silently replay them into an already finished exam.
+
 Provision a machine-local secret for the Windows account that runs the Agent Client
 from an elevated PowerShell window:
 

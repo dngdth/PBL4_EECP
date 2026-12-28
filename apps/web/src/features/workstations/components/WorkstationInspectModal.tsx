@@ -23,6 +23,7 @@ import {
 } from './WorkstationStatusBadge';
 import { listTargetCommands, retryWorkstationPreflight } from '../services/workstationApi';
 import { listSecurityEvents } from '@/src/features/exam-sessions/services/sessionApi';
+import { WorkstationProcessEvents } from './WorkstationProcessEvents';
 import { Workstation, ExamSession, SecurityEvent, CommandItem, SessionStatus } from '@/src/domain';
 import { formatDateTime, formatRelativeTime } from '@/src/shared/lib/formatters';
 import { SERVICE_HEALTH_LABELS, UI_LABELS } from '@/src/shared/config/labels';
@@ -621,6 +622,12 @@ export const WorkstationInspectModal: React.FC<WorkstationInspectModalProps> = (
               {sessionId ? (
                 <>
                   <div key={`${sessionId}:${workstation.id}`}>
+                    <WorkstationProcessEvents
+                      sessionId={sessionId}
+                      agentId={workstation.id}
+                      sessionStatus={sessionStatus}
+                      active={isOpen && activeTab === 'evidence'}
+                    />
                     <WorkstationUsbEvents
                       sessionId={sessionId}
                       agentId={workstation.id}

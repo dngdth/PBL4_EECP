@@ -9,14 +9,55 @@ import { normalizeSession } from '../mappers/sessionMapper';
 
 export { normalizeSession };
 
+export interface SecurityEventPageResponse {
+  items: any[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
+export async function listSecurityEvents(
+  sessionId: string,
+  params?: {
+    offset?: number;
+    limit?: number;
+    agent_id?: string;
+    event_type?: string;
+    severity?: 'INFO' | 'WARNING' | 'CRITICAL';
+  },
+): Promise<SecurityEventPageResponse> {
+  const page = await apiClient<SecurityEventPageResponse>(
+    `/sessions/${encodeURIComponent(sessionId)}/security-events`,
+    {
+      params: {
+        limit: params?.limit ?? 200,
+        offset: params?.offset ?? 0,
+        agent_id: params?.agent_id,
+        event_type: params?.event_type,
+        severity: params?.severity,
+      },
+    },
+  );
+  const items = Array.isArray(page?.items) ? page.items : [];
+  return {
+    items,
+    total: typeof page?.total === 'number' ? page.total : items.length,
+    offset: typeof page?.offset === 'number' ? page.offset : params?.offset ?? 0,
+    limit: typeof page?.limit === 'number' ? page.limit : params?.limit ?? 200,
+  };
+}
+
 export async function getSession(sessionId: string): Promise<ExamSession> {
   const [raw, securityPage] = await Promise.all([
     apiClient<any>(`/sessions/${sessionId}`),
-    apiClient<any>(`/sessions/${sessionId}/security-events?limit=100&offset=0`),
+    listSecurityEvents(sessionId, { limit: 200, offset: 0 }),
   ]);
   return normalizeSession({
     ...raw,
-    security_events: Array.isArray(securityPage?.items) ? securityPage.items : [],
+    security_events: securityPage.items,
+    security_events_total: securityPage.total,
+    security_events_offset: securityPage.offset,
+    security_events_limit: securityPage.limit,
   });
 }
 
@@ -76,15 +117,9 @@ export async function deployPolicy(
     const isNetworkLockdown = data.network_lockdown ?? true;
     const isStrictMode = data.strict_mode ?? true;
 
-    const rawAllowed =
-      data.allowed_processes && data.allowed_processes.length > 0
-        ? data.allowed_processes
-        : ['exam-browser.exe'];
-
-    const rawDenied =
-      data.denied_processes && data.denied_processes.length > 0
-        ? data.denied_processes
-        : ['chatgpt.exe', 'anydesk.exe', 'teamviewer.exe', 'ultraviewer.exe'];
+    // Preserve explicit empty arrays — NEVER invent hardcoded executables when omitted/cleared
+    const rawAllowed = Array.isArray(data.allowed_processes) ? data.allowed_processes : [];
+    const rawDenied = Array.isArray(data.denied_processes) ? data.denied_processes : [];
 
     const normalizeApp = (app: string) => {
       const clean = app.trim().toLowerCase();
@@ -112,7 +147,7 @@ export async function deployPolicy(
 
     rules = {
       applications: {
-        allow: normalizedAllowed.length > 0 ? normalizedAllowed : ['exam-browser.exe'],
+        allow: normalizedAllowed,
         deny: isStrictMode ? normalizedDenied : [],
       },
       network: {
@@ -180,22 +215,17 @@ export async function startSession(
   hasGateway = false
 ): Promise<{ message: string; session: ExamSession }> {
   if (hasGateway) {
-    try {
-      const payload = {
+    const raw = await apiClient<any>(`/sessions/${sessionId}/start`, {
+      method: 'POST',
+      body: JSON.stringify({
         actor: 'teacher',
         force: false,
-      };
-      const raw = await apiClient<any>(`/sessions/${sessionId}/start`, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      return {
-        message: 'Đã bắt đầu ca thi thành công.',
-        session: normalizeSession(raw),
-      };
-    } catch {
-      // Fallback to PATCH status if pipeline start fails
-    }
+      }),
+    });
+    return {
+      message: 'Đã bắt đầu ca thi thành công.',
+      session: normalizeSession(raw),
+    };
   }
 
   const raw = await apiClient<any>(`/sessions/${sessionId}/status`, {
@@ -212,6 +242,18 @@ export async function finishSession(
   sessionId: string,
   hasGateway = false
 ): Promise<{ message: string; session: ExamSession }> {
+  // Pipeline sessions MUST use POST /sessions/{id}/finish (Backend rejects PATCH /status).
+  if (hasGateway) {
+    const raw = await apiClient<any>(`/sessions/${sessionId}/finish`, {
+      method: 'POST',
+      body: JSON.stringify({ actor: 'teacher' }),
+    });
+    return {
+      message: 'Đã kết thúc ca thi và gửi yêu cầu khôi phục cấu hình.',
+      session: normalizeSession(raw),
+    };
+  }
+
   try {
     const raw = await apiClient<any>(`/sessions/${sessionId}/status`, {
       method: 'PATCH',
@@ -228,23 +270,6 @@ export async function finishSession(
         message: 'Ca thi đã được kết thúc.',
         session: current,
       };
-    }
-    if (hasGateway) {
-      try {
-        const payload = {
-          actor: 'teacher',
-        };
-        const raw = await apiClient<any>(`/sessions/${sessionId}/finish`, {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
-        return {
-          message: 'Đã kết thúc ca thi thành công.',
-          session: normalizeSession(raw),
-        };
-      } catch {
-        throw err;
-      }
     }
     throw err;
   }

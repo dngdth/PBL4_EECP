@@ -66,13 +66,6 @@ def create_app(
             "buffer_status": health.buffer_status,
         }
 
-    actual_uplink = uplink or BackendUplink(
-        settings,
-        lambda envelope: router_holder["router"].route_backend(envelope),
-        on_connected,
-        connected_count,
-        health_fields=health_fields,
-    )
     actual_buffer = event_buffer
     if actual_buffer is None and settings.event_buffer_path:
         actual_buffer = EventBuffer(
@@ -82,6 +75,14 @@ def create_app(
         )
     if actual_buffer is not None:
         buffer_holder["buffer"] = actual_buffer
+    actual_uplink = uplink or BackendUplink(
+        settings,
+        lambda envelope: router_holder["router"].route_backend(envelope),
+        on_connected,
+        connected_count,
+        health_fields=health_fields,
+        has_durable_event_buffer=actual_buffer is not None,
+    )
     event_flusher = None
     if actual_buffer is not None:
         event_flusher = EventFlusher(
@@ -92,6 +93,7 @@ def create_app(
             jitter_ratio=settings.event_retry_jitter_ratio,
             batch_size=settings.event_flush_batch_size,
             poll_interval_seconds=settings.event_flush_interval_seconds,
+            receipt_timeout_seconds=settings.event_receipt_timeout_seconds,
         )
         flusher_holder["flusher"] = event_flusher
     gateway_router = GatewayRouter(
@@ -148,7 +150,11 @@ def create_app(
     @app.get("/health")
     async def health() -> dict:
         connected = await connections.list_connected()
-        buffer_health = actual_buffer.health() if actual_buffer is not None else None
+        buffer_health = (
+            await asyncio.to_thread(actual_buffer.health)
+            if actual_buffer is not None
+            else None
+        )
         queue_saturation_count = getattr(actual_uplink, "queue_saturation_count", 0)
         status_value = (
             PresenceHealth.DEGRADED

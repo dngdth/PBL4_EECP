@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 
 from app.domain.exceptions.errors import PolicyValidationError
@@ -64,6 +64,18 @@ class Gateway:
         self.status = GatewayStatus.OFFLINE
         self.backend_uplink_status = GatewayStatus.OFFLINE
         self.last_seen = at
+
+    def refresh_liveness(self, at: datetime, timeout: timedelta) -> bool:
+        if (
+            self.status == GatewayStatus.OFFLINE
+            and self.backend_uplink_status == GatewayStatus.OFFLINE
+        ):
+            return False
+        if at - self.last_seen > timeout:
+            self.status = GatewayStatus.OFFLINE
+            self.backend_uplink_status = GatewayStatus.OFFLINE
+            return True
+        return False
 
 
 @dataclass(frozen=True, slots=True)

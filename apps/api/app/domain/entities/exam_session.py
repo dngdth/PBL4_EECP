@@ -62,10 +62,9 @@ class WorkstationSession:
 
     @property
     def policy_compliant(self) -> bool:
-        return (
-            self.desired_policy_hash is not None
-            and self.actual_policy_hash == self.desired_policy_hash
-        )
+        desired = (self.desired_policy_hash or "").strip()
+        actual = (self.actual_policy_hash or "").strip()
+        return bool(desired and actual and actual == desired)
 
     def acknowledge_policy(self, policy_hash: str) -> None:
         if policy_hash != self.desired_policy_hash:

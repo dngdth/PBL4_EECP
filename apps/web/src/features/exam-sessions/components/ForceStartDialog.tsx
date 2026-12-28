@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { ShieldAlert, Play, AlertTriangle } from 'lucide-react';
 import { Modal } from '@/src/shared/ui/modal';
 import { Button } from '@/src/shared/ui/button';
-import { forceStartSession } from '../services/sessionApi';
+import { forceStartSession, startSession } from '../services/sessionApi';
+import { getSessionHeaderActions } from '../model/lifecycle';
 import { ExamSession } from '@/src/domain';
 import { UI_LABELS } from '@/src/shared/config/labels';
 
@@ -19,17 +20,31 @@ export const ForceStartDialog: React.FC<ForceStartDialogProps> = ({
   session,
   onSuccess,
 }) => {
-  const [reason, setReason] = useState<string>('Giám thị xác nhận máy trạm đạt yêu cầu phòng thi.');
+  const [reason, setReason] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const nonReadyCount = session.workstations.filter((w) => w.status !== 'READY').length;
+  const actions = getSessionHeaderActions({
+    status: session.status,
+    gatewayId: session.gateway_id,
+    hasPolicy: Boolean(session.policy),
+  });
+  const requiresForceReason = actions.canForceStart && !actions.canStartNormally;
+  const nonReadyCount = session.workstations.filter(
+    (w) => w.connection_status !== 'ONLINE' || w.preflight_status !== 'PASSED',
+  ).length;
 
   const handleConfirm = async () => {
+    if (requiresForceReason && !reason.trim()) {
+      setErrorMsg('Vui lòng nhập lý do trước khi bắt đầu ca thi khi còn cảnh báo.');
+      return;
+    }
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const res = await forceStartSession(session.id, reason, session.gateway_id !== null);
+      const res = actions.canStartNormally
+        ? await startSession(session.id, actions.isPipeline)
+        : await forceStartSession(session.id, reason.trim(), actions.isPipeline);
       onSuccess(res.session);
       onClose();
     } catch (err: any) {
@@ -43,7 +58,7 @@ export const ForceStartDialog: React.FC<ForceStartDialogProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={session.status === 'READY' ? 'Xác nhận bắt đầu ca thi' : 'Bắt đầu cưỡng chế ca thi'}
+      title={session.status === 'READY' ? 'Xác nhận bắt đầu ca thi' : 'Bắt đầu ca thi khi còn cảnh báo'}
       description={`Ca thi: ${session.name} (${session.id})`}
       maxWidth="sm"
     >
@@ -62,7 +77,7 @@ export const ForceStartDialog: React.FC<ForceStartDialogProps> = ({
               <span>Cảnh báo tiền kiểm ({nonReadyCount} máy chưa sẵn sàng)</span>
             </div>
             <p className="text-xs">
-              Hiện có {nonReadyCount} máy trạm đang ở trạng thái Cảnh báo hoặc Lỗi. Việc cưỡng chế bắt đầu sẽ chuyển thẳng sang giai đoạn thi.
+              Hiện có {nonReadyCount} máy trạm chưa sẵn sàng. Xác nhận sẽ bắt đầu ca thi ngay và bỏ qua các cảnh báo hiện tại.
             </p>
           </div>
         ) : (
@@ -71,16 +86,17 @@ export const ForceStartDialog: React.FC<ForceStartDialogProps> = ({
           </p>
         )}
 
-        {session.status !== 'READY' && (
+        {requiresForceReason && (
           <div>
-            <label className="text-xs font-sans font-bold uppercase tracking-wider text-text-muted block mb-1">
-              Lý do cưỡng chế (Ghi nhận nhật ký giám thị)
+            <label className="text-xs font-sans font-semibold text-text-muted block mb-1">
+              Lý do bắt đầu khi còn cảnh báo (ghi vào nhật ký ca thi) *
             </label>
             <textarea
               value={reason}
               onChange={(e) => setReason(e.target.value)}
+              placeholder="Nhập lý do cho phép bắt đầu ca thi..."
               rows={2}
-              className="w-full text-xs font-sans bg-surface text-text border border-border rounded p-2 focus:outline-none focus:ring-1 focus:ring-primary"
+              className="w-full text-sm font-sans bg-surface text-text border border-border rounded-md p-2.5 focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
         )}

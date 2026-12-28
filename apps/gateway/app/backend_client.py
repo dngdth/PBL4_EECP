@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import random
 import ssl
 from collections.abc import Awaitable, Callable
@@ -41,6 +42,7 @@ class BackendUplink:
         connected_agent_count: ConnectedCount,
         *,
         health_fields: HealthFields | None = None,
+        has_durable_event_buffer: bool = False,
         jitter: Callable[[], float] = random.random,
         connector=connect,
     ):
@@ -49,6 +51,7 @@ class BackendUplink:
         self._on_connected = on_connected
         self._connected_agent_count = connected_agent_count
         self._health_fields = health_fields or (lambda: {})
+        self._has_durable_event_buffer = has_durable_event_buffer
         self._jitter = jitter
         self._connector = connector
         self._ssl_context = (
@@ -60,6 +63,8 @@ class BackendUplink:
         self._outbound: asyncio.Queue[GatewayEnvelope] = asyncio.Queue(
             maxsize=settings.backend_queue_max_messages
         )
+        self._queued_event_ids: set[str] = set()
+        self.connection_generation = 0
         self._queue_saturation_count = 0
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -78,12 +83,46 @@ class BackendUplink:
             self._task = None
         self.status = PresenceHealth.OFFLINE
 
+    @staticmethod
+    def _event_id(envelope: GatewayEnvelope) -> str | None:
+        if envelope.message_type != GatewayMessageType.EVENT:
+            return None
+        value = envelope.payload.get("event_id")
+        return value if isinstance(value, str) and value else None
+
+    def _purge_stale_events(self) -> None:
+        """Drop unsent durable EVENT copies from a dead socket; EventFlusher replays them.
+
+        When EventBuffer is disabled, EVENT envelopes have no durable backup and MUST be
+        retained in the outbound queue across reconnects.
+        """
+        if not self._has_durable_event_buffer:
+            return
+        if self._pending_send is not None and self._event_id(self._pending_send) is not None:
+            self._pending_send = None
+        retained: list[GatewayEnvelope] = []
+        while True:
+            try:
+                item = self._outbound.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if self._event_id(item) is None:
+                retained.append(item)
+        for item in retained:
+            self._outbound.put_nowait(item)
+        self._queued_event_ids.clear()
+
     async def send(self, envelope: GatewayEnvelope) -> None:
+        event_id = self._event_id(envelope)
+        if event_id is not None and event_id in self._queued_event_ids:
+            return
         try:
             self._outbound.put_nowait(envelope)
         except asyncio.QueueFull as exc:
             self._queue_saturation_count += 1
             raise OSError("Gateway uplink queue is full; message was not retained") from exc
+        if event_id is not None:
+            self._queued_event_ids.add(event_id)
 
     @property
     def outbound_queue_depth(self) -> int:
@@ -107,11 +146,14 @@ class BackendUplink:
                     "additional_headers": headers,
                     "ping_interval": 10.0,
                     "ping_timeout": 10.0,
+                    "close_timeout": 2.0,
                 }
                 if self._ssl_context is not None:
                     options["ssl"] = self._ssl_context
                 async with self._connector(url, **options) as websocket:
                     await websocket.send(self._hello().to_json())
+                    self._purge_stale_events()
+                    self.connection_generation += 1
                     self.status = PresenceHealth.ONLINE
                     delay = self._settings.reconnect_initial_seconds
                     await self._on_connected()
@@ -120,6 +162,7 @@ class BackendUplink:
                 raise
             except Exception:
                 self.status = PresenceHealth.OFFLINE
+                self._purge_stale_events()
                 wait = min(
                     self._settings.reconnect_max_seconds,
                     delay * (1 + 0.25 * self._jitter()),
@@ -162,6 +205,9 @@ class BackendUplink:
                 self._pending_send = await self._outbound.get()
             async with lock:
                 await websocket.send(self._pending_send.to_json())
+            event_id = self._event_id(self._pending_send)
+            if event_id is not None:
+                self._queued_event_ids.discard(event_id)
             self._pending_send = None
             # A busy socket adapter may finish send synchronously; let timers run.
             await asyncio.sleep(0)
@@ -169,8 +215,12 @@ class BackendUplink:
     async def _send_health(self, websocket: BackendSocket, lock: asyncio.Lock) -> None:
         while True:
             count = await self._connected_agent_count()
+            # Query EventBuffer SQLite off the event loop and outside send_lock.
+            raw_fields = await asyncio.to_thread(self._health_fields)
+            fields = await raw_fields if inspect.isawaitable(raw_fields) else raw_fields
+            payload = self._health(count, fields).to_json()
             async with lock:
-                await websocket.send(self._health(count).to_json())
+                await websocket.send(payload)
             await asyncio.sleep(self._settings.health_interval_seconds)
 
     def _hello(self) -> GatewayEnvelope:
@@ -190,25 +240,26 @@ class BackendUplink:
             payload=hello.model_dump(mode="json"),
         )
 
-    def _health(self, connected_agent_count: int) -> GatewayEnvelope:
-        fields = self._health_fields()
+    def _health(self, connected_agent_count: int, fields: dict | None = None) -> GatewayEnvelope:
+        resolved_fields = self._health_fields() if fields is None else fields
         health = GatewayHealth(
             protocol_version=2,
             gateway_id=self._settings.gateway_id,
             room_id=self._settings.room_id,
             status=(
                 PresenceHealth.DEGRADED
-                if self._outbound.full() or fields.get("buffer_status") == PresenceHealth.DEGRADED
+                if self._outbound.full()
+                or resolved_fields.get("buffer_status") == PresenceHealth.DEGRADED
                 else PresenceHealth.ONLINE
             ),
             last_seen=datetime.now(UTC),
             connected_agent_count=connected_agent_count,
             backend_uplink_status=PresenceHealth.ONLINE,
-            pending_event_count=fields.get("pending_event_count"),
-            oldest_pending_event_age=fields.get("oldest_pending_event_age"),
-            last_flush_success_at=fields.get("last_flush_success_at"),
-            last_flush_error=fields.get("last_flush_error"),
-            buffer_status=fields.get("buffer_status"),
+            pending_event_count=resolved_fields.get("pending_event_count"),
+            oldest_pending_event_age=resolved_fields.get("oldest_pending_event_age"),
+            last_flush_success_at=resolved_fields.get("last_flush_success_at"),
+            last_flush_error=resolved_fields.get("last_flush_error"),
+            buffer_status=resolved_fields.get("buffer_status"),
             outbound_queue_depth=self.outbound_queue_depth,
             outbound_queue_capacity=self.outbound_queue_capacity,
             outbound_queue_saturation_count=self.queue_saturation_count,

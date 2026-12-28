@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.application.dtos.gateways import (
     BindAgentToGatewayInput,
@@ -96,12 +96,38 @@ class ResolveGatewayForAgent:
 
 
 class ListGateways:
-    def __init__(self, uow_factory: UnitOfWorkFactory):
+    def __init__(
+        self,
+        uow_factory: UnitOfWorkFactory,
+        clock: Clock = utc_now,
+        offline_timeout: timedelta = timedelta(seconds=30),
+    ):
         self._uow_factory = uow_factory
+        self._clock = clock
+        self._offline_timeout = offline_timeout
 
     def __call__(self) -> list[Gateway]:
+        now = self._clock()
         with self._uow_factory() as uow:
-            return uow.gateways.list_all()
+            gateways = uow.gateways.list_all()
+            changed = False
+            result: list[Gateway] = []
+            for gateway in gateways:
+                observed_last_seen = gateway.last_seen
+                if gateway.refresh_liveness(now, self._offline_timeout):
+                    if uow.gateways.mark_offline_if_stale(gateway.id, observed_last_seen):
+                        changed = True
+                        result.append(gateway)
+                    else:
+                        # A concurrent heartbeat/reconnect updated last_seen or status.
+                        fresh = uow.gateways.find(gateway.id)
+                        if fresh is not None:
+                            result.append(fresh)
+                else:
+                    result.append(gateway)
+            if changed:
+                uow.commit()
+            return result
 
 
 class ListAgentsForGateway:

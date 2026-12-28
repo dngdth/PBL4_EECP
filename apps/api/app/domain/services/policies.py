@@ -44,6 +44,29 @@ class IncidentPolicy:
                 },
             )
 
+        if (
+            current.event_type == "DEVICE_EVENT"
+            and current.category == "USB_STORAGE"
+            and current.action == "DETECTED"
+            and current.payload.get("policy_usb_deny") is True
+            and current.severity in {Severity.WARNING, Severity.CRITICAL}
+            and not is_open("USB_STORAGE", current.workstation_id)
+        ):
+            return Incident(
+                session_id=current.session_id,
+                workstation_id=current.workstation_id,
+                category="USB_STORAGE",
+                severity=current.severity,
+                evidence={
+                    "event_ids": [current.id],
+                    "device_id": current.payload.get("device_id"),
+                    "device_name": current.payload.get("device_name"),
+                    "action": current.action,
+                    "reason": "USB_STORAGE_DENIED_BY_POLICY",
+                    "access_verified": False,
+                },
+            )
+
         if current.severity == Severity.CRITICAL:
             category = f"CRITICAL_{current.category}"
             if not is_open(category, current.workstation_id):

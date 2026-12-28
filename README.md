@@ -109,8 +109,9 @@ docker compose -f compose.yaml -f compose.gateway-server.yaml --profile gateway 
 uv run pytest apps/api/test -q
 uv run ruff check .
 
-# Frontend type-check & production build
+# Frontend unit tests, type-check & production build
 Set-Location apps/web
+npm run test
 npm run lint
 npm run build
 ```
@@ -130,3 +131,4 @@ npm run build
 | [docs/v2/enforce-security-monitoring.md](docs/v2/enforce-security-monitoring.md) | Enforce-mode security event journal, Named Pipe IPC, and Windows auditing |
 | [docs/v2/screen-evidence.md](docs/v2/screen-evidence.md) | RAM screen context, violation evidence, Gateway spooling, and retention |
 | [docs/v2/phase-9-benchmark.md](docs/v2/phase-9-benchmark.md) | Measured loopback Gateway capacity benchmark |
+| [docs/v2/ci-cd.md](docs/v2/ci-cd.md) | GitHub Actions CI pipeline and controlled CD strategy |

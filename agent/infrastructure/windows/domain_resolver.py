@@ -34,7 +34,16 @@ foreach ($entry in @(Get-DnsClientCache -ErrorAction Stop)) {
         [void]$cachedNames.Add($name)
         if (-not $entry.Data) { continue }
         if ($kind -in @('1', '28', 'A', 'AAAA')) {
-            $records.Add(@{name=$name; address=[string]$entry.Data; source='windows-cache'})
+            # Cache data is not always a usable IP. Validate each value before
+            # serializing so an unrelated cache entry cannot abort discovery.
+            foreach ($rawAddress in @($entry.Data)) {
+                $address = $null
+                if ([System.Net.IPAddress]::TryParse(([string]$rawAddress).Trim(), [ref]$address)) {
+                    $records.Add(@{
+                        name=$name; address=$address.ToString(); source='windows-cache'
+                    })
+                }
+            }
         } elseif ($kind -in @('5', 'CNAME')) {
             $records.Add(@{name=$name; cname=[string]$entry.Data; source='windows-cache'})
         }

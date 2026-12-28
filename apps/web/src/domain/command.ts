@@ -1,6 +1,7 @@
 export type CommandType =
   | 'APPLY_POLICY'
   | 'RESTORE_BASELINE'
+  | 'HEALTH_CHECK'
   | 'DEPLOY_POLICY'
   | 'RUN_PREFLIGHT'
   | 'START_EXAM'

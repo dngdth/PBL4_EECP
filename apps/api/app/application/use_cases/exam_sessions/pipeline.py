@@ -284,7 +284,8 @@ class ExamPipelineService:
             else:
                 event = replace(event, payload=base_payload)
 
-            if session.state != SessionState.RUNNING:
+            preparation_usb = self._is_preparation_usb_event(session, event)
+            if session.state != SessionState.RUNNING and not preparation_usb:
                 self._validate_late_security_event(session, event)
                 event = replace(event, payload={**event.payload, "late_arrival": True})
                 uow.telemetry.add(event)
@@ -322,6 +323,35 @@ class ExamPipelineService:
                 )
             uow.commit()
             return event, incident.id if incident else None, False
+
+    @staticmethod
+    def _is_preparation_usb_event(session: ExamSession, event: TelemetryEvent) -> bool:
+        # USB is already restricted after APPLY_POLICY, before START_SESSION.
+        # Accept only Service observations of the currently assigned policy;
+        # other telemetry keeps its existing RUNNING/late-ingestion rules.
+        if (
+            session.state not in {
+                SessionState.CREATED, SessionState.DEPLOYING, SessionState.PREFLIGHT,
+                SessionState.READY, SessionState.DEGRADED,
+            }
+            or event.event_type != "DEVICE_EVENT"
+            or event.category not in {"USB_STORAGE", "USB_MONITOR"}
+        ):
+            return False
+        policy = session.policy
+        workstation = session.workstations[event.workstation_id]
+        if (
+            policy is None
+            or event.payload.get("source") != "privileged-service"
+            or event.payload.get("policy_hash") != policy.policy_hash
+            or workstation.desired_policy_hash != policy.policy_hash
+        ):
+            raise PolicyValidationError("USB observation lacks assigned Service policy context")
+        devices = policy.rules.get("devices", {})
+        denied = devices.get("usb", devices.get("usb_storage", "allow")) == "deny"
+        if event.payload.get("policy_usb_deny") is not denied:
+            raise PolicyValidationError("USB observation does not match the current USB policy")
+        return True
 
     def _validate_late_security_event(
         self, session: ExamSession, event: TelemetryEvent

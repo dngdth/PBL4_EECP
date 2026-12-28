@@ -1,160 +1,217 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  Search, 
-  Monitor, 
-  LayoutGrid, 
-  List, 
-  Shield, 
-  Network, 
-  Activity, 
-  Cpu, 
-  Clock, 
+import {
+  Search,
+  Monitor,
+  LayoutGrid,
+  List,
   ChevronRight,
-  ArrowUpDown
 } from 'lucide-react';
-import { Workstation } from '@/src/domain';
+import { SessionStatus, Workstation } from '@/src/domain';
 import { WorkstationCard } from './WorkstationCard';
-import { WorkstationStatusBadge } from './WorkstationStatusBadge';
+import { ConnectionStatusBadge, PreflightStatusBadge } from './WorkstationStatusBadge';
 import { cn } from '@/src/shared/lib/cn';
 import { UI_LABELS } from '@/src/shared/config/labels';
 import { formatRelativeTime } from '@/src/shared/lib/formatters';
+import type { AgentEventStats } from '@/src/features/alerts';
 
 export interface WorkstationGridProps {
   workstations: Workstation[];
+  sessionStatus?: SessionStatus;
   onInspectWorkstation: (ws: Workstation) => void;
   onRefresh?: () => void;
+  eventCountsByAgent?: Record<string, AgentEventStats>;
+  eventsLoadedCount?: number;
+  eventsTotalCount?: number;
 }
+
+type FilterKey =
+  | 'ALL'
+  | 'READY'
+  | 'ONLINE'
+  | 'UNCHECKED'
+  | 'WARNING'
+  | 'FAILED'
+  | 'HAS_EVENTS';
 
 const PAGE_SIZE = 12;
 
+function getMicroBadgeClass(value: boolean | null | undefined, nonCriticalWarning = false): string {
+  if (value === true) return 'bg-success-soft border-success/30 text-success-dark';
+  if (value === false) {
+    return nonCriticalWarning
+      ? 'bg-warning-soft border-warning/30 text-warning-dark'
+      : 'bg-error-soft border-error/30 text-error-dark';
+  }
+  return 'bg-surface-subtle border-border text-text-muted';
+}
+
+function getMicroBadgeTitle(label: string, value: boolean | null | undefined, nonCriticalWarning = false): string {
+  if (value === true) return `${label}: Đạt`;
+  if (value === false) return nonCriticalWarning ? `${label}: Cảnh báo` : `${label}: Không đạt`;
+  return `${label}: Chưa kiểm tra`;
+}
+
+function getConnectionStatus(ws: Workstation) {
+  if (ws.connection_status) return ws.connection_status;
+  if (ws.status === 'ONLINE' || ws.status === 'DEGRADED' || ws.status === 'OFFLINE') {
+    return ws.status;
+  }
+  return 'UNKNOWN';
+}
+
 export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
   workstations = [],
+  sessionStatus,
   onInspectWorkstation,
+  eventCountsByAgent = {},
+  eventsLoadedCount,
+  eventsTotalCount,
 }) => {
   const [search, setSearch] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'READY' | 'WARNING' | 'FAILED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<FilterKey>('ALL');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [currentPage, setCurrentPage] = useState<number>(1);
 
-  // Status Counts
   const totalCount = workstations.length;
   const readyCount = useMemo(
-    () => workstations.filter((ws) => ws.status === 'READY' || ws.status === 'ONLINE').length,
-    [workstations]
+    () => workstations.filter((ws) => ws.preflight_status === 'PASSED').length,
+    [workstations],
+  );
+  const onlineCount = useMemo(
+    () => workstations.filter((ws) => getConnectionStatus(ws) === 'ONLINE').length,
+    [workstations],
+  );
+  const degradedCount = useMemo(
+    () => workstations.filter((ws) => getConnectionStatus(ws) === 'DEGRADED').length,
+    [workstations],
+  );
+  const offlineCount = useMemo(
+    () => workstations.filter((ws) => getConnectionStatus(ws) === 'OFFLINE').length,
+    [workstations],
+  );
+  const uncheckedCount = useMemo(
+    () =>
+      workstations.filter(
+        (ws) => ws.preflight_status === 'UNKNOWN' || ws.preflight_status === 'PENDING',
+      ).length,
+    [workstations],
   );
   const warningCount = useMemo(
-    () => workstations.filter((ws) => ws.status === 'WARNING' || ws.status === 'DEGRADED').length,
-    [workstations]
+    () =>
+      workstations.filter(
+        (ws) => ws.preflight_status === 'WARNING' || getConnectionStatus(ws) === 'DEGRADED',
+      ).length,
+    [workstations],
   );
   const failedCount = useMemo(
-    () => workstations.filter((ws) => ws.status === 'FAILED' || ws.status === 'OFFLINE').length,
-    [workstations]
+    () =>
+      workstations.filter(
+        (ws) =>
+          ws.preflight_status === 'FAILED' ||
+          ws.policy_state === 'FAILED' ||
+          getConnectionStatus(ws) === 'OFFLINE',
+      ).length,
+    [workstations],
+  );
+  const withEventsCount = useMemo(
+    () => workstations.filter((ws) => (eventCountsByAgent[ws.id]?.total || 0) > 0).length,
+    [workstations, eventCountsByAgent],
+  );
+  const hasAnyEvents = withEventsCount > 0;
+  const isPartialEvents =
+    typeof eventsLoadedCount === 'number' &&
+    typeof eventsTotalCount === 'number' &&
+    eventsTotalCount > eventsLoadedCount;
+  const hasAnyPreflightChecks = useMemo(
+    () =>
+      workstations.some((ws) => {
+        const d = ws.preflight_details;
+        return Boolean(
+          d &&
+            (d.os_lockdown !== null ||
+              d.network_firewall !== null ||
+              d.agent_health !== null ||
+              d.peripheral_check !== null),
+        );
+      }),
+    [workstations],
   );
 
-  // Filtered list
   const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return workstations.filter((ws) => {
       const matchSearch =
-        ws.id.toLowerCase().includes(search.toLowerCase()) ||
-        ws.ip.toLowerCase().includes(search.toLowerCase());
-
+        !q ||
+        ws.id.toLowerCase().includes(q) ||
+        (ws.ip || '').toLowerCase().includes(q);
       if (!matchSearch) return false;
 
-      if (statusFilter === 'READY') return ws.status === 'READY' || ws.status === 'ONLINE';
-      if (statusFilter === 'WARNING') return ws.status === 'WARNING' || ws.status === 'DEGRADED';
-      if (statusFilter === 'FAILED') return ws.status === 'FAILED' || ws.status === 'OFFLINE';
-      return true;
+      const conn = getConnectionStatus(ws);
+      switch (statusFilter) {
+        case 'READY':
+          return ws.preflight_status === 'PASSED';
+        case 'ONLINE':
+          return conn === 'ONLINE';
+        case 'UNCHECKED':
+          return ws.preflight_status === 'UNKNOWN' || ws.preflight_status === 'PENDING';
+        case 'WARNING':
+          return ws.preflight_status === 'WARNING' || conn === 'DEGRADED';
+        case 'FAILED':
+          return (
+            ws.preflight_status === 'FAILED' ||
+            ws.policy_state === 'FAILED' ||
+            conn === 'OFFLINE'
+          );
+        case 'HAS_EVENTS':
+          return (eventCountsByAgent[ws.id]?.total || 0) > 0;
+        default:
+          return true;
+      }
     });
-  }, [workstations, search, statusFilter]);
+  }, [workstations, search, statusFilter, eventCountsByAgent]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const activePage = Math.min(currentPage, totalPages);
   const paginatedStations = filtered.slice((activePage - 1) * PAGE_SIZE, activePage * PAGE_SIZE);
 
   return (
-    <div className="bg-surface border border-border rounded-sm flex flex-col h-full shadow-2xs">
-      {/* Header */}
-      <div className="px-4 sm:px-5 py-3 border-b border-border bg-surface flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Monitor className="w-4 h-4 text-primary shrink-0" />
-          <h2 className="font-sans font-bold text-sm uppercase tracking-wider text-text">
-            {UI_LABELS.workstations.title}
+    <div className="bg-surface border border-border rounded-sm flex flex-col h-full shadow-2xs min-w-0">
+      {/* Header: Title with count + Concise plain-text connection breakdown */}
+      <div className="px-4 sm:px-5 py-3 border-b border-border bg-surface flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <div className="flex items-center gap-2 shrink-0">
+          <h2 className="font-sans font-semibold text-sm text-text">
+            {UI_LABELS.workstations.title} ({totalCount})
           </h2>
-          <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-surface-subtle border border-border text-text-muted">
-            {totalCount} máy
-          </span>
         </div>
 
-        {/* Dynamic Metric Counts & Interactive Filter Pills */}
-        <div className="flex flex-wrap items-center gap-1.5 text-xs font-sans font-semibold">
-          <button
-            onClick={() => {
-              setStatusFilter('ALL');
-              setCurrentPage(1);
-            }}
-            className={cn(
-              'px-2.5 py-1 rounded border transition-colors cursor-pointer',
-              statusFilter === 'ALL'
-                ? 'bg-text text-surface border-text font-bold shadow-2xs'
-                : 'bg-surface text-text-muted border-border hover:text-text hover:bg-surface-subtle'
+        {totalCount > 0 && (
+          <p className="text-xs font-sans text-text-muted flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className={onlineCount > 0 ? 'text-success-dark font-medium' : 'text-text-muted'}>
+              {onlineCount} trực tuyến
+            </span>
+            {degradedCount > 0 && (
+              <>
+                <span aria-hidden="true" className="text-border-dark">·</span>
+                <span className="text-warning-dark font-medium">
+                  {degradedCount} không ổn định
+                </span>
+              </>
             )}
-          >
-            <span>Tất cả ({totalCount})</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setStatusFilter(statusFilter === 'READY' ? 'ALL' : 'READY');
-              setCurrentPage(1);
-            }}
-            className={cn(
-              'px-2.5 py-1 rounded border transition-colors cursor-pointer flex items-center gap-1.5',
-              statusFilter === 'READY'
-                ? 'bg-success text-surface border-success font-bold shadow-2xs'
-                : 'bg-surface text-text-muted border-border hover:border-success/60 hover:text-success-dark'
+            {offlineCount > 0 && (
+              <>
+                <span aria-hidden="true" className="text-border-dark">·</span>
+                <span className="text-error-dark font-medium">
+                  {offlineCount} ngoại tuyến
+                </span>
+              </>
             )}
-          >
-            <span className={cn('w-2 h-2 rounded-full', statusFilter === 'READY' ? 'bg-surface' : 'bg-success')} />
-            <span>Sẵn sàng ({readyCount})</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setStatusFilter(statusFilter === 'WARNING' ? 'ALL' : 'WARNING');
-              setCurrentPage(1);
-            }}
-            className={cn(
-              'px-2.5 py-1 rounded border transition-colors cursor-pointer flex items-center gap-1.5',
-              statusFilter === 'WARNING'
-                ? 'bg-warning text-surface border-warning font-bold shadow-2xs'
-                : 'bg-surface text-text-muted border-border hover:border-warning/60 hover:text-warning-dark'
-            )}
-          >
-            <span className={cn('w-2 h-2 rounded-full', statusFilter === 'WARNING' ? 'bg-surface' : 'bg-warning')} />
-            <span>Cảnh báo ({warningCount})</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setStatusFilter(statusFilter === 'FAILED' ? 'ALL' : 'FAILED');
-              setCurrentPage(1);
-            }}
-            className={cn(
-              'px-2.5 py-1 rounded border transition-colors cursor-pointer flex items-center gap-1.5',
-              statusFilter === 'FAILED'
-                ? 'bg-error text-surface border-error font-bold shadow-2xs'
-                : 'bg-surface text-text-muted border-border hover:border-error/60 hover:text-error'
-            )}
-          >
-            <span className={cn('w-2 h-2 rounded-full', statusFilter === 'FAILED' ? 'bg-surface' : 'bg-error')} />
-            <span>Lỗi ({failedCount})</span>
-          </button>
-        </div>
+          </p>
+        )}
       </div>
 
-      {/* Filter / Search Subheader + View Switcher (Grid vs List) */}
-      <div className="px-4 sm:px-5 py-2.5 border-b border-border-subtle bg-surface-subtle flex items-center justify-between gap-3">
-        <div className="relative flex-1">
+      {/* Compact Toolbar: Search + Grouped Filter Dropdown + Clear + View Switcher */}
+      <div className="px-4 sm:px-5 py-2.5 border-b border-border-subtle bg-surface-subtle flex flex-col sm:flex-row sm:items-center gap-2.5">
+        <div className="relative flex-1 min-w-0">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
           <input
             type="text"
@@ -164,25 +221,62 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
               setSearch(e.target.value);
               setCurrentPage(1);
             }}
-            className="w-full pl-9 pr-3 py-1.5 text-xs sm:text-sm bg-surface text-text border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-text-muted font-sans"
+            className="w-full h-9 pl-9 pr-3 text-xs sm:text-sm bg-surface text-text border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-text-muted font-sans"
           />
         </div>
 
-        <div className="flex items-center gap-2">
-          {statusFilter !== 'ALL' && (
+        <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
+          <select
+            aria-label="Lọc máy trạm"
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as FilterKey);
+              setCurrentPage(1);
+            }}
+            className={cn(
+              'h-9 px-2.5 text-xs sm:text-sm bg-surface border rounded focus:outline-none focus:ring-1 focus:ring-primary font-sans cursor-pointer max-w-full',
+              statusFilter !== 'ALL'
+                ? 'border-primary/60 text-primary-dark font-semibold'
+                : 'border-border text-text',
+            )}
+          >
+            <option value="ALL">Tất cả máy</option>
+            <optgroup label="Kết nối">
+              <option value="ONLINE">Trực tuyến</option>
+            </optgroup>
+            <optgroup label="Kiểm tra trước khi thi">
+              <option value="READY">Kiểm tra đạt</option>
+              <option value="UNCHECKED">Chưa kiểm tra</option>
+              <option value="WARNING">Cảnh báo</option>
+              <option value="FAILED">Lỗi / Ngoại tuyến</option>
+            </optgroup>
+            {(hasAnyEvents || statusFilter === 'HAS_EVENTS') && (
+              <optgroup label="Sự kiện">
+                <option value="HAS_EVENTS">
+                  {isPartialEvents
+                    ? `Có sự kiện (${eventsLoadedCount}/${eventsTotalCount} đã tải)`
+                    : 'Có sự kiện'}
+                </option>
+              </optgroup>
+            )}
+          </select>
+
+          {(statusFilter !== 'ALL' || search.trim() !== '') && (
             <button
+              type="button"
               onClick={() => {
                 setStatusFilter('ALL');
+                setSearch('');
                 setCurrentPage(1);
               }}
-              className="text-xs font-sans font-bold text-primary hover:underline whitespace-nowrap cursor-pointer"
+              className="text-xs font-sans font-bold text-primary hover:underline whitespace-nowrap cursor-pointer px-1"
             >
               {UI_LABELS.workstations.clearFilter}
             </button>
           )}
 
           {/* View Mode Switcher (Lưới / Danh sách) */}
-          <div className="flex items-center border border-border rounded bg-surface p-0.5 shadow-2xs">
+          <div className="flex items-center border border-border rounded bg-surface p-0.5 shadow-2xs shrink-0">
             <button
               type="button"
               onClick={() => setViewMode('grid')}
@@ -191,7 +285,7 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
                 'p-1.5 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1',
                 viewMode === 'grid'
                   ? 'bg-text text-surface font-semibold shadow-2xs'
-                  : 'text-text-muted hover:text-text'
+                  : 'text-text-muted hover:text-text',
               )}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
@@ -205,7 +299,7 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
                 'p-1.5 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1',
                 viewMode === 'list'
                   ? 'bg-text text-surface font-semibold shadow-2xs'
-                  : 'text-text-muted hover:text-text'
+                  : 'text-text-muted hover:text-text',
               )}
             >
               <List className="w-3.5 h-3.5" />
@@ -216,43 +310,47 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
       </div>
 
       {/* Main Content Area: Grid Mode vs List Mode */}
-      <div className="p-3.5 sm:p-5 flex-1 bg-surface">
+      <div className="p-3.5 sm:p-5 flex-1 bg-surface min-w-0">
+        {statusFilter === 'HAS_EVENTS' && isPartialEvents && (
+          <p className="mb-3 text-xs text-text-muted font-sans">
+            Đang lọc máy có sự kiện trong phạm vi {eventsLoadedCount}/{eventsTotalCount} sự kiện đã tải.
+          </p>
+        )}
         {paginatedStations.length === 0 ? (
           <div className="py-12 text-center text-sm font-sans text-text-muted bg-surface-subtle border border-dashed border-border rounded">
             {UI_LABELS.workstations.noMatch}
           </div>
         ) : viewMode === 'grid' ? (
-          /* Grid View */
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4">
             {paginatedStations.map((ws) => (
               <WorkstationCard
                 key={ws.id}
                 workstation={ws}
+                sessionStatus={sessionStatus}
                 onInspect={onInspectWorkstation}
               />
             ))}
           </div>
         ) : (
-          /* List View */
           <div className="border border-border rounded-sm overflow-hidden bg-surface">
             <div className="overflow-x-auto custom-scrollbar">
               <table className="w-full text-left text-xs font-sans">
                 <thead className="bg-surface-subtle border-b border-border text-[11px] uppercase font-bold text-text-muted tracking-wider">
                   <tr>
-                    <th className="py-2.5 px-3.5">Máy trạm</th>
-                    <th className="py-2.5 px-3">Địa chỉ IP</th>
-                    <th className="py-2.5 px-3">Tiền kiểm an ninh (Khóa HĐH / Mạng / Giám sát / Ngoại vi)</th>
-                    <th className="py-2.5 px-3">Lần phản hồi gần nhất</th>
-                    <th className="py-2.5 px-3">Trạng thái</th>
-                    <th className="py-2.5 px-3 text-right">Thao tác</th>
+                    <th className="py-2.5 px-3.5 whitespace-nowrap min-w-[180px]">Máy trạm</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Kết nối</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Kiểm tra</th>
+                    {hasAnyPreflightChecks && (
+                      <th className="py-2.5 px-3 whitespace-nowrap">Tiêu chí</th>
+                    )}
+                    <th className="py-2.5 px-3 whitespace-nowrap">Phản hồi</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap w-[88px]">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border-subtle">
                   {paginatedStations.map((ws) => {
                     const details = ws.preflight_details;
-                    const isReady = ws.status === 'READY';
-                    const isWarning = ws.status === 'WARNING';
-                    const isFailed = ws.status === 'FAILED';
+                    const conn = getConnectionStatus(ws);
 
                     return (
                       <tr
@@ -260,112 +358,110 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
                         onClick={() => onInspectWorkstation(ws)}
                         className="hover:bg-surface-subtle/80 cursor-pointer transition-colors group"
                       >
-                        {/* Machine ID */}
                         <td className="py-3 px-3.5">
-                          <div className="flex items-center gap-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             <div
                               className={cn(
                                 'w-6 h-6 rounded flex items-center justify-center shrink-0 border text-xs',
-                                isReady && 'bg-emerald-50 border-emerald-200 text-emerald-600',
-                                isWarning && 'bg-amber-50 border-amber-200 text-amber-600',
-                                isFailed && 'bg-rose-50 border-rose-200 text-rose-600'
+                                conn === 'ONLINE' && 'bg-success-soft border-success/30 text-success-dark',
+                                conn === 'DEGRADED' && 'bg-warning-soft border-warning/30 text-warning-dark',
+                                conn === 'OFFLINE' && 'bg-error-soft border-error/30 text-error-dark',
+                                conn === 'UNKNOWN' && 'bg-surface-subtle border-border text-text-muted',
                               )}
                             >
                               <Monitor className="w-3.5 h-3.5" />
                             </div>
-                            <div>
-                              <div className="font-mono font-bold text-text text-xs flex items-center gap-1.5">
-                                <span>{ws.id}</span>
-                                <span
-                                  className={cn(
-                                    'w-1.5 h-1.5 rounded-full shrink-0 animate-pulse',
-                                    isReady && 'bg-emerald-500',
-                                    isWarning && 'bg-amber-500',
-                                    isFailed && 'bg-rose-500'
-                                  )}
-                                />
+                            <div className="min-w-0">
+                              <div className="font-mono font-bold text-text text-xs break-all" title={ws.id}>
+                                {ws.id}
+                              </div>
+                              <div className="font-mono text-[11px] text-text-muted">
+                                {ws.ip || 'Chưa có IP'}
                               </div>
                             </div>
                           </div>
                         </td>
 
-                        {/* IP Address */}
-                        <td className="py-3 px-3 font-mono text-text-muted text-xs">
-                          {ws.ip}
-                        </td>
-
-                        {/* Preflight Checks (4 Micro Badges) */}
                         <td className="py-3 px-3">
-                          <div className="flex items-center gap-1.5">
-                            {/* OS */}
-                            <span
-                              className={cn(
-                                'px-2 py-0.5 rounded text-[10px] font-sans font-semibold border',
-                                details?.os_lockdown
-                                  ? 'bg-success-soft border-success/30 text-success-dark'
-                                  : 'bg-error-soft border-error/30 text-error-dark'
-                              )}
-                              title="Khóa hệ điều hành"
-                            >
-                              Khóa HĐH
-                            </span>
-
-                            {/* NET */}
-                            <span
-                              className={cn(
-                                'px-2 py-0.5 rounded text-[10px] font-sans font-semibold border',
-                                details?.network_firewall
-                                  ? 'bg-success-soft border-success/30 text-success-dark'
-                                  : 'bg-error-soft border-error/30 text-error-dark'
-                              )}
-                              title="Tường lửa cô lập mạng"
-                            >
-                              Mạng
-                            </span>
-
-                            {/* AGT */}
-                            <span
-                              className={cn(
-                                'px-2 py-0.5 rounded text-[10px] font-sans font-semibold border',
-                                details?.agent_health
-                                  ? 'bg-success-soft border-success/30 text-success-dark'
-                                  : 'bg-error-soft border-error/30 text-error-dark'
-                              )}
-                              title="Giám sát phòng thi"
-                            >
-                              Giám sát
-                            </span>
-
-                            {/* IO */}
-                            <span
-                              className={cn(
-                                'px-2 py-0.5 rounded text-[10px] font-sans font-semibold border',
-                                details?.peripheral_check
-                                  ? 'bg-success-soft border-success/30 text-success-dark'
-                                  : 'bg-warning-soft border-warning/30 text-warning-dark'
-                              )}
-                              title="Toàn vẹn ngoại vi"
-                            >
-                              Ngoại vi
-                            </span>
-                          </div>
+                          <ConnectionStatusBadge status={conn} size="sm" />
                         </td>
 
-                        {/* Heartbeat */}
-                        <td className="py-3 px-3 text-text-muted text-xs">
-                          <span className="flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-text-subtle" />
-                            <span>{formatRelativeTime(ws.last_heartbeat)}</span>
-                          </span>
-                        </td>
-
-                        {/* Status Badge */}
                         <td className="py-3 px-3">
-                          <WorkstationStatusBadge status={ws.status} size="sm" />
+                          {ws.preflight_status === 'PASSED' ||
+                          ws.preflight_status === 'WARNING' ||
+                          ws.preflight_status === 'FAILED' ? (
+                            <PreflightStatusBadge status={ws.preflight_status} size="sm" />
+                          ) : (
+                            <span className="text-text-muted text-xs">
+                              {ws.preflight_status === 'PENDING' ? 'Đang chờ' : 'Chưa kiểm tra'}
+                            </span>
+                          )}
                         </td>
 
-                        {/* Action */}
-                        <td className="py-3 px-3 text-right">
+                        {hasAnyPreflightChecks && (
+                          <td className="py-3 px-3">
+                            {details &&
+                            (details.os_lockdown !== null ||
+                              details.network_firewall !== null ||
+                              details.agent_health !== null ||
+                              details.peripheral_check !== null) ? (
+                              <div className="flex items-center gap-1 flex-wrap">
+                                {details.os_lockdown !== null && (
+                                  <span
+                                    className={cn(
+                                      'px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold border whitespace-nowrap',
+                                      getMicroBadgeClass(details.os_lockdown),
+                                    )}
+                                    title={getMicroBadgeTitle('Khóa môi trường / tiến trình', details.os_lockdown)}
+                                  >
+                                    Khóa
+                                  </span>
+                                )}
+                                {details.network_firewall !== null && (
+                                  <span
+                                    className={cn(
+                                      'px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold border whitespace-nowrap',
+                                      getMicroBadgeClass(details.network_firewall),
+                                    )}
+                                    title={getMicroBadgeTitle('Tường lửa & mạng', details.network_firewall)}
+                                  >
+                                    Mạng
+                                  </span>
+                                )}
+                                {details.agent_health !== null && (
+                                  <span
+                                    className={cn(
+                                      'px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold border whitespace-nowrap',
+                                      getMicroBadgeClass(details.agent_health),
+                                    )}
+                                    title={getMicroBadgeTitle('Tình trạng Agent', details.agent_health)}
+                                  >
+                                    Agent
+                                  </span>
+                                )}
+                                {details.peripheral_check !== null && (
+                                  <span
+                                    className={cn(
+                                      'px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold border whitespace-nowrap',
+                                      getMicroBadgeClass(details.peripheral_check, true),
+                                    )}
+                                    title={getMicroBadgeTitle('Thiết bị ngoại vi (USB)', details.peripheral_check, true)}
+                                  >
+                                    USB
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-text-subtle">—</span>
+                            )}
+                          </td>
+                        )}
+
+                        <td className="py-3 px-3 text-text-muted text-xs whitespace-nowrap">
+                          <span>{formatRelativeTime(ws.last_heartbeat)}</span>
+                        </td>
+
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
                           <span className="inline-flex items-center gap-0.5 text-xs font-medium text-primary group-hover:underline">
                             <span>Chi tiết</span>
                             <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -385,12 +481,14 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
       <div className="mt-auto px-4 sm:px-5 py-3 bg-surface-subtle border-t border-border">
         <div className="flex flex-col sm:flex-row justify-between items-center gap-2 text-xs">
           <span className="text-text-muted font-sans text-xs text-center sm:text-left">
-            {UI_LABELS.workstations.page} <strong className="text-text font-mono">{activePage}</strong> / <strong className="text-text font-mono">{totalPages}</strong> ({filtered.length} {UI_LABELS.environment.workstations})
+            {UI_LABELS.workstations.page} <strong className="text-text font-mono">{activePage}</strong> /{' '}
+            <strong className="text-text font-mono">{totalPages}</strong> ({filtered.length} {UI_LABELS.environment.workstations})
           </span>
 
           {totalPages > 1 && (
             <div className="flex items-center gap-1.5 flex-wrap justify-center font-mono">
               <button
+                type="button"
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 disabled={activePage === 1}
                 className="w-7 h-7 flex items-center justify-center border border-border bg-surface rounded text-xs font-bold disabled:opacity-40 hover:bg-surface-subtle cursor-pointer"
@@ -401,18 +499,20 @@ export const WorkstationGrid: React.FC<WorkstationGridProps> = ({
               {Array.from({ length: totalPages }, (_, i) => i + 1).map((pg) => (
                 <button
                   key={pg}
+                  type="button"
                   onClick={() => setCurrentPage(pg)}
                   className={cn(
                     'w-7 h-7 flex items-center justify-center border rounded text-xs font-bold transition-colors cursor-pointer',
                     activePage === pg
                       ? 'bg-surface text-text border-text shadow-xs'
-                      : 'bg-surface text-text-muted border-border hover:bg-surface-subtle'
+                      : 'bg-surface text-text-muted border-border hover:bg-surface-subtle',
                   )}
                 >
                   {pg}
                 </button>
               ))}
               <button
+                type="button"
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                 disabled={activePage === totalPages}
                 className="w-7 h-7 flex items-center justify-center border border-border bg-surface rounded text-xs font-bold disabled:opacity-40 hover:bg-surface-subtle cursor-pointer"

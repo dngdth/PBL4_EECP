@@ -31,6 +31,7 @@ class GatewaySettings:
     event_retry_initial_seconds: float = 1.0
     event_retry_max_seconds: float = 30.0
     event_retry_jitter_ratio: float = 0.25
+    event_receipt_timeout_seconds: float = 5.0
     event_flush_interval_seconds: float = 0.5
     event_flush_batch_size: int = 50
     agent_credentials_json: str = ""
@@ -97,6 +98,9 @@ class GatewaySettings:
             event_retry_jitter_ratio=float(
                 os.getenv("EECP_GATEWAY_EVENT_RETRY_JITTER_RATIO", "0.25")
             ),
+            event_receipt_timeout_seconds=float(
+                os.getenv("EECP_GATEWAY_EVENT_RECEIPT_TIMEOUT_SECONDS", "5")
+            ),
             event_flush_interval_seconds=float(
                 os.getenv("EECP_GATEWAY_EVENT_FLUSH_INTERVAL_SECONDS", "0.5")
             ),
@@ -155,6 +159,8 @@ class GatewaySettings:
             raise ValueError("Gateway event retry delays are invalid")
         if not 0 <= self.event_retry_jitter_ratio <= 1:
             raise ValueError("Gateway event retry jitter ratio is invalid")
+        if self.event_receipt_timeout_seconds <= 0:
+            raise ValueError("Gateway event receipt timeout must be positive")
         if self.event_flush_interval_seconds <= 0 or self.event_flush_batch_size <= 0:
             raise ValueError("Gateway event flush settings must be positive")
         if self.backend_queue_max_messages <= 0:

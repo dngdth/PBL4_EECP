@@ -22,7 +22,13 @@ from app.domain.exceptions.errors import (
     SessionConflictError,
 )
 from app.domain.interfaces.unit_of_work import UnitOfWork, UnitOfWorkFactory
-from app.domain.value_objects.enums import AgentStatus, CommandType, Readiness, SessionState
+from app.domain.value_objects.enums import (
+    AgentStatus,
+    CommandStatus,
+    CommandType,
+    Readiness,
+    SessionState,
+)
 from app.domain.value_objects.primitives import utc_now
 
 Clock = Callable[[], datetime]
@@ -296,13 +302,13 @@ def _build_details(
                     status=None,
                     last_seen=None,
                     assigned_at=assigned_at,
-                    policy_status=_policy_status(session, agent_id),
+                    policy_status=_policy_status(session, agent_id, uow),
                 )
             )
             continue
         if refresh_at is not None and agent.refresh_liveness(refresh_at):
             uow.agents.save(agent)
-        agents.append(_agent_details(session, agent, assigned_at))
+        agents.append(_agent_details(session, agent, assigned_at, uow))
     if hasattr(uow.telemetry, "latest_violations_for_session"):
         raw_events = uow.telemetry.latest_violations_for_session(session.id, limit=10)
     else:
@@ -339,7 +345,10 @@ def _assignment_targets(uow: UnitOfWork, session: ExamSession) -> list[tuple[str
 
 
 def _agent_details(
-    session: ExamSession, agent: Agent, assigned_at: datetime | None
+    session: ExamSession,
+    agent: Agent,
+    assigned_at: datetime | None,
+    uow: UnitOfWork | None = None,
 ) -> AssignedAgentDetails:
     return AssignedAgentDetails(
         id=agent.id,
@@ -349,23 +358,47 @@ def _agent_details(
         status=agent.status,
         last_seen=agent.last_seen,
         assigned_at=assigned_at,
-        policy_status=_policy_status(session, agent.id),
+        policy_status=_policy_status(session, agent.id, uow),
     )
 
 
-def _policy_status(session: ExamSession, agent_id: str) -> str:
+def _policy_status(
+    session: ExamSession, agent_id: str, uow: UnitOfWork | None = None
+) -> str:
     workstation = session.workstations.get(agent_id)
     if workstation is None:
         return "NOT_ASSIGNED"
-    if workstation.restored and session.state == SessionState.FINISHED:
+    if workstation.restored and session.state in {SessionState.FINISHED, SessionState.NORMAL}:
         return "RESTORED"
-    if workstation.policy_compliant:
-        return "APPLIED"
-    if workstation.readiness == Readiness.FAILED:
-        return "FAILED"
-    if workstation.desired_policy_hash:
+    session_hash = (session.policy.policy_hash or "").strip() if session.policy is not None else ""
+    ws_desired = (workstation.desired_policy_hash or "").strip()
+    ws_actual = (workstation.actual_policy_hash or "").strip()
+    expected_hash = session_hash or ws_desired
+    if not expected_hash:
+        return "NOT_ASSIGNED"
+    # Do not treat an ACK for a previous policy hash as confirming the current policy.
+    if session_hash and ws_desired and ws_desired != session_hash:
         return "PENDING"
-    return "NOT_ASSIGNED"
+    if ws_actual and ws_actual == expected_hash:
+        return "APPLIED"
+    # Determine policy failure strictly from APPLY_POLICY command outcomes for this
+    # exact session, target agent, and current policy hash — never from readiness == FAILED
+    # and never from commands with missing/empty policy_hash.
+    if uow is not None and hasattr(uow, "commands"):
+        policy_commands = [
+            cmd
+            for cmd in uow.commands.list_for_target(agent_id, active_only=False)
+            if cmd.session_id == session.id
+            and cmd.target_id == agent_id
+            and cmd.type == CommandType.APPLY_POLICY
+            and isinstance(cmd.payload, dict)
+            and str(cmd.payload.get("policy_hash") or "").strip() == expected_hash
+        ]
+        if policy_commands:
+            latest = max(policy_commands, key=lambda cmd: (cmd.created_at, cmd.id))
+            if latest.status in {CommandStatus.FAILED, CommandStatus.TIMED_OUT}:
+                return "FAILED"
+    return "PENDING"
 
 
 def _active_assignment_conflicts(

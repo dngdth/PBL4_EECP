@@ -15,7 +15,19 @@ class GatewayConnectionRegistry:
 
     def __init__(self):
         self._connections: dict[str, GatewaySocket] = {}
+        self._lifecycle_locks: dict[str, asyncio.Lock] = {}
         self._lock = asyncio.Lock()
+
+    def lifecycle_lock(self, gateway_id: str) -> asyncio.Lock:
+        lock = self._lifecycle_locks.get(gateway_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._lifecycle_locks[gateway_id] = lock
+        return lock
+
+    async def is_current(self, gateway_id: str, socket: GatewaySocket) -> bool:
+        async with self._lock:
+            return self._connections.get(gateway_id) is socket
 
     async def connect(self, gateway_id: str, socket: GatewaySocket) -> None:
         async with self._lock:

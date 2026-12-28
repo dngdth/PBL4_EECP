@@ -104,7 +104,8 @@ class GatewayControlClient:
         self._backend_session_status = AgentSessionStateStatus.INACTIVE
         self._state_lock = threading.Lock()
         self._event_sequence = event_spool.max_sequence() if event_spool is not None else 0
-        self._service_health = ServiceHealth.HEALTHY
+        # Unknown until the first valid HEALTH_CHECK completes (never assume HEALTHY on startup).
+        self._service_health: ServiceHealth | None = None
         self._service_policy_hash: str | None = None
         self.screen_event_handler: Callable[[Event], str | None] | None = None
         self.screen_request_handler: Callable[[ScreenRequest], None] | None = None
@@ -142,9 +143,9 @@ class GatewayControlClient:
             agent_id=agent_id,
             last_seen=datetime.now(UTC),
             health=(
-                PresenceHealth.ONLINE
-                if self._service_health == ServiceHealth.HEALTHY
-                else PresenceHealth.DEGRADED
+                PresenceHealth.DEGRADED
+                if self._service_health in {ServiceHealth.DEGRADED, ServiceHealth.UNAVAILABLE}
+                else PresenceHealth.ONLINE
             ),
             active_policy_hash=self._service_policy_hash,
             service_health=self._service_health,
@@ -318,7 +319,7 @@ class GatewayControlClient:
                 raise
 
     def set_service_health(
-        self, service_health: ServiceHealth, active_policy_hash: str | None
+        self, service_health: ServiceHealth | None, active_policy_hash: str | None
     ) -> None:
         with self._state_lock:
             self._service_health = service_health

@@ -166,6 +166,10 @@ class SqliteDatabase:
         path = Path(self.path)
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as connection:
+            if self.path != ":memory:":
+                # Enable WAL once on file-backed SQLite so concurrent readers do not
+                # block writers (PostgreSQL production is unaffected).
+                connection.execute("PRAGMA journal_mode = WAL")
             connection.executescript(SCHEMA)
             connection.executescript(SCREEN_SCHEMA)
             self._migrate_commands(connection)
@@ -278,6 +282,7 @@ class SqliteDatabase:
         connection = sqlite3.connect(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 10000")
         return connection
 
     def unit_of_work(self) -> SqliteUnitOfWork:

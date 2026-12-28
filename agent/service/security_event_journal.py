@@ -6,7 +6,7 @@ import subprocess
 import sys
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -117,6 +117,10 @@ class SecurityEventJournal:
                 );
                 CREATE INDEX IF NOT EXISTS ix_security_events_pending
                 ON security_events(acknowledged_at, sequence);
+                CREATE TABLE IF NOT EXISTS security_observations (
+                    name TEXT PRIMARY KEY,
+                    snapshot_json TEXT NOT NULL
+                );
                 """
             )
             connection.commit()
@@ -140,6 +144,47 @@ class SecurityEventJournal:
             )
             connection.commit()
             return cursor.rowcount > 0
+
+    def update_observation(
+        self,
+        name: str,
+        snapshot: dict[str, Any] | None,
+        build_events: Callable[[dict[str, Any] | None], Iterable[SecurityEventRecord]],
+    ) -> None:
+        """Commit a device snapshot and its events together, including across restart.
+
+        A full/unavailable journal must not advance the observation watermark and
+        lose an arrival. A successful commit must not replay it on the next poll.
+        """
+        encoded = json.dumps(snapshot, separators=(",", ":"), sort_keys=True)
+        with self._lock, closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT snapshot_json FROM security_observations WHERE name = ?", (name,)
+            ).fetchone()
+            if row is not None and row[0] == encoded:
+                return
+            previous = json.loads(row[0]) if row is not None else None
+            events = tuple(build_events(previous))
+            self._prune(connection)
+            pending = connection.execute(
+                "SELECT COUNT(*) FROM security_events WHERE acknowledged_at IS NULL"
+            ).fetchone()[0]
+            if pending + len(events) > self.max_rows:
+                raise OSError("security event journal is full")
+            for event in events:
+                connection.execute(
+                    "INSERT INTO security_events(event_id, session_id, occurred_at, event_json) "
+                    "VALUES (?, ?, ?, ?)",
+                    (event.event_id, event.session_id, event.occurred_at.isoformat(),
+                     json.dumps(event.to_dict(), separators=(",", ":"), sort_keys=True)),
+                )
+            connection.execute(
+                "INSERT INTO security_observations(name, snapshot_json) VALUES (?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET snapshot_json = excluded.snapshot_json",
+                (name, encoded),
+            )
+            connection.commit()
 
     def pending(
         self, *, session_id: str, after_sequence: int = 0, limit: int = 100

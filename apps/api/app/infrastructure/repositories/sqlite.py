@@ -148,6 +148,29 @@ class SqliteGatewayRepository:
         if cursor.rowcount != 1:
             raise EntityNotFoundError(f"gateway not found: {gateway.id}")
 
+    def mark_offline_if_stale(
+        self, gateway_id: str, expected_last_seen: datetime
+    ) -> bool:
+        offline = GatewayStatus.OFFLINE.value
+        cursor = self._connection.execute(
+            """
+            UPDATE gateways
+               SET status = ?, backend_uplink_status = ?
+             WHERE id = ?
+               AND last_seen = ?
+               AND (status != ? OR backend_uplink_status != ?)
+            """,
+            (
+                offline,
+                offline,
+                gateway_id,
+                expected_last_seen.isoformat(),
+                offline,
+                offline,
+            ),
+        )
+        return cursor.rowcount == 1
+
     def list_all(self) -> list[Gateway]:
         rows = self._connection.execute("SELECT * FROM gateways ORDER BY id").fetchall()
         return [self._from_row(row) for row in rows]

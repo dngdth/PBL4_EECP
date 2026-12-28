@@ -14,6 +14,7 @@ export type EventResultCode =
   | 'CONFIG_CHANGED'
   | 'LOGON'
   | 'LOGOFF'
+  | 'REMOVED'
   | 'UNKNOWN';
 
 export interface GroupedSecurityEvent {
@@ -97,6 +98,8 @@ export function normalizeEventResult(event: SecurityEvent): {
     category.includes('INTEGRITY') ||
     category.includes('TAMPER');
   const isUsbIntegrity = category.includes('USB_INTEGRITY');
+  const isUsbStorage = eventType === 'DEVICE_EVENT' && category === 'USB_STORAGE';
+  const isUsbMonitor = eventType === 'DEVICE_EVENT' && category === 'USB_MONITOR';
   const isServiceHealth = eventType === 'SERVICE_HEALTH';
 
   switch (raw) {
@@ -115,12 +118,14 @@ export function normalizeEventResult(event: SecurityEvent): {
     case 'RECOVERY_FAILED':
       return { code: 'RECOVERY_FAILED', label: 'Không khôi phục được cấu hình' };
     case 'QUERY_FAILED':
+      if (isUsbMonitor) return { code: 'QUERY_FAILED', label: 'Không đọc được thiết bị USB' };
       if (isProcess) return { code: 'QUERY_FAILED', label: 'Không kiểm tra được ứng dụng' };
       return { code: 'QUERY_FAILED', label: 'Không xác minh được trạng thái' };
     case 'ALREADY_EXITED':
       return { code: 'ALREADY_EXITED', label: isProcess ? 'Ứng dụng đã tự đóng' : 'Đã ngừng trước khi xử lý' };
     case 'RECOVERED':
     case 'RECOVERY_SUCCEEDED':
+      if (isUsbMonitor) return { code: 'RECOVERED', label: 'Đã khôi phục giám sát USB' };
       if (isServiceHealth) return { code: 'RECOVERED', label: 'Dịch vụ đã ổn định' };
       return { code: 'RECOVERED', label: 'Đã khôi phục cấu hình' };
     case 'UNAVAILABLE':
@@ -129,6 +134,16 @@ export function normalizeEventResult(event: SecurityEvent): {
     case 'MISMATCH':
       return { code: 'CONFIG_CHANGED', label: 'Mã chính sách không khớp' };
     case 'DETECTED':
+      if (isUsbStorage) {
+        return {
+          code: 'DETECTED',
+          label: event.payload?.detection_kind === 'INITIAL_INVENTORY'
+            ? 'USB đang kết nối khi bắt đầu giám sát'
+            : event.payload?.detection_kind === 'POLICY_CHANGED'
+              ? 'USB đang kết nối khi đổi chính sách'
+              : 'Phát hiện cắm USB lưu trữ',
+        };
+      }
       if (isProcess) return { code: 'DETECTED', label: 'Phát hiện ứng dụng bị cấm' };
       if (isNetwork) return { code: 'DETECTED', label: 'Phát hiện truy cập bị cấm' };
       if (isUsbIntegrity) return { code: 'CONFIG_CHANGED', label: 'Khóa USB bị thay đổi' };
@@ -143,6 +158,8 @@ export function normalizeEventResult(event: SecurityEvent): {
       return { code: 'LOGON', label: 'Đăng nhập máy' };
     case 'LOGOFF':
       return { code: 'LOGOFF', label: 'Đăng xuất máy' };
+    case 'REMOVED':
+      return { code: 'REMOVED', label: isUsbStorage ? 'Đã rút USB lưu trữ' : 'Đã tháo thiết bị' };
     case 'UNLOCK':
       return { code: 'LOGON', label: 'Mở khóa màn hình' };
     case 'LOCK':
@@ -162,6 +179,14 @@ export function classifySecurityEvent(event: SecurityEvent): EventClassification
   const eventType = String(event.event_type || '').toUpperCase();
   const category = String(event.category || '').toUpperCase();
   const action = String(event.action || '').toUpperCase();
+
+  if (eventType === 'DEVICE_EVENT' && category === 'USB_STORAGE') {
+    if (action === 'REMOVED' || event.payload?.policy_usb_deny === false) return 'SYSTEM_INFO';
+    if (action === 'DETECTED' && event.payload?.policy_usb_deny === true) {
+      return event.severity === 'INFO' ? 'SYSTEM_INFO' : 'POLICY_VIOLATION';
+    }
+    return 'TECHNICAL_ALERT';
+  }
 
   if (
     eventType === 'ENFORCEMENT_TAMPER' ||
@@ -203,6 +228,13 @@ export function classifySecurityEvent(event: SecurityEvent): EventClassification
 export function describeSecurityEventKind(event: SecurityEvent): string {
   const eventType = String(event.event_type || '').toUpperCase();
   const category = String(event.category || '').toUpperCase();
+
+  if (eventType === 'DEVICE_EVENT' && category === 'USB_STORAGE') {
+    return event.action === 'DETECTED' && event.payload?.policy_usb_deny === true
+      ? 'USB lưu trữ xuất hiện khi chính sách đang cấm'
+      : 'Thiết bị lưu trữ USB';
+  }
+  if (eventType === 'DEVICE_EVENT' && category === 'USB_MONITOR') return 'Giám sát thiết bị USB';
 
   if (category.includes('FORBIDDEN_PROCESS') || eventType === 'FORBIDDEN_PROCESS_DETECTED') {
     return 'Ứng dụng bị cấm';

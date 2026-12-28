@@ -34,6 +34,7 @@ from agent.infrastructure.windows.firewall_enforcer import (
     WindowsFirewallEnforcer,
     resolve_gateway_addresses,
 )
+from agent.infrastructure.windows.usb_storage import WindowsUsbStorageInventory
 from agent.ipc.named_pipe_server import NamedPipeServer
 from agent.ipc.protocol import ServiceProtocolHandler
 from agent.ipc.security_events import SecurityEventIpcHandler
@@ -42,6 +43,7 @@ from agent.service.security_event_journal import (
     SecurityEventJournal,
     protect_service_data_directory,
 )
+from agent.service.usb_monitor import UsbStorageMonitor
 
 
 def build_service_runtime() -> AgentServiceRuntime:
@@ -80,6 +82,12 @@ def build_service_runtime() -> AgentServiceRuntime:
         ),
         maintenance_interval_seconds=SERVICE_MAINTENANCE_INTERVAL_SECONDS,
         windows_factory=windows_factory,
+        device_monitor=(
+            UsbStorageMonitor(
+                POLICY_STATE_PATH, security_journal, WindowsUsbStorageInventory().snapshot
+            )
+            if POLICY_MODE == "enforce" else None
+        ),
         policy_verification_key=POLICY_VERIFICATION_KEY,
         require_signed_policy=REQUIRE_SIGNED_POLICY,
         command_verification_key=COMMAND_VERIFICATION_KEY,

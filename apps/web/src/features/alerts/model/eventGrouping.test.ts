@@ -27,6 +27,43 @@ function makeEvent(overrides: Partial<SecurityEvent> = {}): SecurityEvent {
   };
 }
 
+test('USB presence under deny policy is an alert without claiming access was blocked or files copied', () => {
+  const event = makeEvent({
+    event_type: 'DEVICE_EVENT', category: 'USB_STORAGE', action: 'DETECTED',
+    payload: { policy_usb_deny: true, detection_kind: 'ARRIVAL', access_verified: false },
+  });
+  assert.equal(classifySecurityEvent(event), 'POLICY_VIOLATION');
+  assert.equal(describeSecurityEventKind(event), 'USB lưu trữ xuất hiện khi chính sách đang cấm');
+  assert.deepEqual(normalizeEventResult(event), {
+    code: 'DETECTED', label: 'Phát hiện cắm USB lưu trữ',
+  });
+  const summary = summarizeSecurityEvents([event]);
+  assert.equal(summary.policy_violation_count, 1);
+  assert.equal(summary.blocked_count, 0);
+});
+
+test('allowed USB and removal are informational; initially present USB is not called a new plug-in', () => {
+  const initial = makeEvent({
+    event_type: 'DEVICE_EVENT', category: 'USB_STORAGE', action: 'DETECTED', severity: 'INFO',
+    payload: { policy_usb_deny: false, detection_kind: 'INITIAL_INVENTORY' },
+  });
+  assert.equal(classifySecurityEvent(initial), 'SYSTEM_INFO');
+  assert.equal(normalizeEventResult(initial).label, 'USB đang kết nối khi bắt đầu giám sát');
+  const removed = { ...initial, action: 'REMOVED', payload: { policy_usb_deny: true } };
+  assert.equal(classifySecurityEvent(removed), 'SYSTEM_INFO');
+  assert.equal(normalizeEventResult(removed).code, 'REMOVED');
+  assert.equal(normalizeEventResult(removed).label, 'Đã rút USB lưu trữ');
+});
+
+test('USB enumeration failure remains a technical alert rather than a USB policy violation', () => {
+  const event = makeEvent({
+    event_type: 'DEVICE_EVENT', category: 'USB_MONITOR', action: 'QUERY_FAILED',
+  });
+  assert.equal(classifySecurityEvent(event), 'TECHNICAL_ALERT');
+  assert.equal(describeSecurityEventKind(event), 'Giám sát thiết bị USB');
+  assert.equal(normalizeEventResult(event).label, 'Không đọc được thiết bị USB');
+});
+
 test('groups repeated identical events without merging distinct agents, types, or results', () => {
   const events: SecurityEvent[] = [
     makeEvent({ event_id: '1', agent_id: 'AGT-001', category: 'FORBIDDEN_PROCESS', enforcement_result: 'BLOCKED' }),

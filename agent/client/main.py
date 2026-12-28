@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 from collections.abc import Sequence
 
@@ -161,6 +162,11 @@ def build_client_runtime(
         )
     else:
         # Compatibility fallback when the protected Service journal channel is not configured.
+        logging.getLogger(__name__).warning(
+            "USB storage alerts unavailable: Service security-event IPC is not configured. "
+            "Run scripts/windows/setup-security-event-ipc.ps1 -Action Install "
+            "-AgentUser <AgentUser>, then restart the Agent Service and Client."
+        )
         polling_sensors.insert(0, process_sensor)
     sensors = SensorSuite(
         tuple(polling_sensors),

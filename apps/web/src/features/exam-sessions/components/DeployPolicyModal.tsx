@@ -177,9 +177,10 @@ export const DeployPolicyModal: React.FC<DeployPolicyModalProps> = ({
                 className="w-4 h-4 mt-0.5 rounded text-primary focus:ring-primary"
               />
               <div>
-                <span className="block font-semibold">Vô hiệu hóa bộ nhớ ngoài USB & thiết bị lưu trữ thứ cấp</span>
+                <span className="block font-semibold">Chặn thiết bị lưu trữ USB</span>
                 <span className="text-[11px] text-text-muted font-normal block">
-                  Khóa quyền truy cập thiết bị lưu trữ USB trên máy trạm Windows.
+                  Hạn chế mang tài liệu, phần mềm ngoài vào và sao chép dữ liệu thi ra USB.
+                  Bàn phím, chuột USB vẫn dùng bình thường.
                 </span>
               </div>
             </label>

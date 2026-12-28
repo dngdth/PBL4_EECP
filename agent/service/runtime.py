@@ -32,6 +32,10 @@ class RequestServer(Protocol):
     def stop(self) -> None: ...
 
 
+class DeviceMonitor(Protocol):
+    def poll(self) -> None: ...
+
+
 class ServiceLifecycle(StrEnum):
     STARTING = "STARTING"
     READY = "READY"
@@ -51,6 +55,7 @@ class AgentServiceRuntime:
         server: RequestServer | None = None,
         maintenance_interval_seconds: float = 5.0,
         security_journal: SecurityEventJournal | None = None,
+        device_monitor: DeviceMonitor | None = None,
     ):
         if maintenance_interval_seconds <= 0:
             raise ValueError("maintenance_interval_seconds must be positive")
@@ -65,6 +70,7 @@ class AgentServiceRuntime:
         self._lifecycle_lock = threading.Lock()
         self._maintenance_error: str | None = None
         self.security_journal = security_journal
+        self._device_monitor = device_monitor
         self._session_snapshot: dict[int, tuple[str, str | None]] = {}
 
     @classmethod
@@ -87,6 +93,7 @@ class AgentServiceRuntime:
         replay_path: Path | None = None,
         security_journal: SecurityEventJournal | None = None,
         state_guard_path: Path | None = None,
+        device_monitor: DeviceMonitor | None = None,
     ) -> AgentServiceRuntime:
         if policy_mode == "audit":
             enforcer = audit_factory(state_path)
@@ -126,6 +133,7 @@ class AgentServiceRuntime:
             server=server,
             maintenance_interval_seconds=maintenance_interval_seconds,
             security_journal=security_journal,
+            device_monitor=device_monitor,
         )
 
     @property
@@ -180,7 +188,17 @@ class AgentServiceRuntime:
             self._lifecycle = ServiceLifecycle.STOPPED
 
     def maintain_once(self) -> None:
-        self.privileged_executor.maintain()
+        errors = []
+        operations = [self.privileged_executor.maintain]
+        if self._device_monitor is not None:
+            operations.append(self._device_monitor.poll)
+        for operation in operations:
+            try:
+                operation()
+            except (OSError, ValueError) as exc:
+                errors.append(str(exc))
+        if errors:
+            raise OSError("; ".join(errors))
 
     def record_session_change(
         self,

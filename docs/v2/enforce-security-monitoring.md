@@ -56,6 +56,28 @@ legacy process sensor fallback, but Service journal delivery is unavailable.
   CRITICAL.
 - `USER_SESSION_CHANGED` comes from SCM session-change notification, not network
   logon events or website authentication.
+- `DEVICE_EVENT / USB_STORAGE / DETECTED`: a present USB storage interface was
+  observed. WARNING under a deny policy, INFO when allowed. Initial inventory
+  and USB policy changes are distinguished from a new arrival. This does not
+  assert that files were copied or that storage access was successfully blocked.
+- `DEVICE_EVENT / USB_STORAGE / REMOVED`: the interface disappeared from a
+  successful present-device inventory; informational only.
+
+## USB storage monitoring
+
+The Service-owned `UsbStorageMonitor` reads present mass-storage PnP interfaces,
+including ones whose storage driver is disabled. HID keyboard/mouse interfaces
+are excluded. Observation state and resulting journal events commit atomically;
+repeated polls and a Service restart do not repeat the same connection alert.
+An inventory failure keeps the last snapshot and reports `USB_MONITOR` health
+events. Monitoring runs even if another enforcement maintenance operation fails.
+
+The current policy hash and USB rule bind observations received before RUNNING;
+receiving them does not acknowledge policy application or bypass readiness gates.
+Polling can miss a connection removed entirely between samples. Metadata does
+not establish USB file I/O or universal enforcement coverage, including UASP.
+See [USB storage monitoring](usb-storage-monitoring.md) for rationale, semantics,
+limitations and the hardware acceptance steps on the two Windows clients.
 
 ## Windows auditing
 

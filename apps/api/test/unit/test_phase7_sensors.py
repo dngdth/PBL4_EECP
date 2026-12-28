@@ -45,6 +45,7 @@ def _policy(rules: dict | None = None) -> dict:
 )
 def test_client_builds_dns_sensor_only_for_audit_mode(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
     policy_mode: str,
     expect_dns_sensor: bool,
 ) -> None:
@@ -87,6 +88,7 @@ def test_client_builds_dns_sensor_only_for_audit_mode(
         isinstance(sensor, DnsAuditSensor) for sensor in captured[0]
     )
     assert has_dns_sensor is expect_dns_sensor
+    assert ("USB storage alerts unavailable" in caplog.text) is (policy_mode == "enforce")
 
 
 def test_dns_audit_sensor_reports_blocked_domain_and_debounces() -> None:

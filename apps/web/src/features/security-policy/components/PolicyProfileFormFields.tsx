@@ -124,7 +124,13 @@ export const PolicyProfileFormFields: React.FC<PolicyProfileFormFieldsProps> = (
             onChange={(e) => onUsbBlockedChange(e.target.checked)}
             className="rounded border-border text-primary focus:ring-primary h-4 w-4"
           />
-          <span>Khóa cổng USB lưu trữ</span>
+          <span>
+            <span className="block">Chặn thiết bị lưu trữ USB</span>
+            <span className="block text-[11px] text-text-muted">
+              Hạn chế mang tài liệu, phần mềm ngoài vào và sao chép dữ liệu thi ra USB.
+              Không áp dụng cho bàn phím, chuột USB.
+            </span>
+          </span>
         </label>
       </div>
     </div>

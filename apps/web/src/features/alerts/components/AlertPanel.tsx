@@ -764,6 +764,14 @@ export const AlertPanel: React.FC<AlertPanelProps> = ({
                       </div>
                     </div>
 
+                    {event.category === 'USB_STORAGE' && (
+                      <p className="text-xs text-text-muted">
+                        {event.payload?.policy_usb_deny === true
+                          ? 'Chính sách đang cấm USB lưu trữ. '
+                          : 'Chính sách cho phép USB lưu trữ. '}
+                        Sự kiện ghi nhận kết nối thiết bị; chưa xác minh đọc/ghi hoặc sao chép dữ liệu.
+                      </p>
+                    )}
                     <details className="text-[11px] text-text-muted">
                       <summary className="cursor-pointer hover:text-text select-none">
                         Chi tiết kỹ thuật

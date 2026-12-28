@@ -26,6 +26,10 @@ Chuột, bàn phím, webcam và USB audio không được coi là USB lưu trữ
   → Backend → Dashboard. Service vẫn ghi cục bộ khi Client/mạng gián đoạn.
   USB bị cấm xuất hiện sẽ tạo incident theo máy, gộp nếu incident USB còn mở;
   cho phép USB hoặc rút USB chỉ ghi nhật ký.
+- Vị trí xem theo máy: mở máy trạm → tab **Bằng chứng** → khung **USB lưu trữ**
+  ngay phía trên ảnh màn hình. Khung đọc riêng DEVICE_EVENT của đúng máy/ca thi,
+  tự làm mới mỗi 5 giây khi tab đang mở và vẫn hiển thị sự kiện không có ảnh.
+  Sau khi khôi phục policy, USB cắm mới không được tự gán vào lịch sử ca đã kết thúc.
 - Ngay sau APPLY_POLICY, sự kiện USB có source Service và hash/policy khớp với
   policy đang gán được nhận trong giai đoạn chuẩn bị. Sự kiện không tự xác nhận
   ACK hay chuyển máy sang READY. Các loại telemetry khác giữ điều kiện RUNNING.

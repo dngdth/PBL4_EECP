@@ -27,6 +27,7 @@ import { Workstation, ExamSession, SecurityEvent, CommandItem, SessionStatus } f
 import { formatDateTime, formatRelativeTime } from '@/src/shared/lib/formatters';
 import { SERVICE_HEALTH_LABELS, UI_LABELS } from '@/src/shared/config/labels';
 import { cn } from '@/src/shared/lib/cn';
+import { WorkstationUsbEvents } from './WorkstationUsbEvents';
 import {
   classifySecurityEvent,
   describeSecurityEventKind,
@@ -618,13 +619,24 @@ export const WorkstationInspectModal: React.FC<WorkstationInspectModalProps> = (
           {activeTab === 'evidence' && (
             <div className="space-y-4">
               {sessionId ? (
-                <ScreenEvidencePanel
-                  sessionId={sessionId}
-                  agentId={workstation.id}
-                  evidenceId={selectedEvidenceId}
-                  allowCapture={allowScreenCapture}
-                  onCountChange={setActualEvidenceCount}
-                />
+                <>
+                  <div key={`${sessionId}:${workstation.id}`}>
+                    <WorkstationUsbEvents
+                      sessionId={sessionId}
+                      agentId={workstation.id}
+                      sessionStatus={sessionStatus}
+                      active={isOpen && activeTab === 'evidence'}
+                      onSelectEvidence={setSelectedEvidenceId}
+                    />
+                  </div>
+                  <ScreenEvidencePanel
+                    sessionId={sessionId}
+                    agentId={workstation.id}
+                    evidenceId={selectedEvidenceId}
+                    allowCapture={allowScreenCapture}
+                    onCountChange={setActualEvidenceCount}
+                  />
+                </>
               ) : (
                 <p className="text-text-muted">
                   Ảnh bằng chứng chỉ khả dụng trong ngữ cảnh một ca thi.
